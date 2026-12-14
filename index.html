@@ -5965,6 +5965,90 @@ setInterval(inject,1200);
   }
 })();
 </script>
+  <script>
+(function() {
+  // 1. دالة ذكية لاكتشاف المسار الحالي للعميل تلقائياً من الصفحة أو الذاكرة
+  function detectCurrentTrack() {
+    const pageText = (document.body.innerText || '') + ' ' + JSON.stringify(localStorage);
+    if (pageText.includes('بناء العضلات') || pageText.includes('muscle')) return 'muscle';
+    if (pageText.includes('الضغط والسكر') || pageText.includes('العلاجي') || pageText.includes('diabetes')) return 'medical';
+    return 'weightloss'; // المسار الافتراضي: خسارة الوزن والتنحيف
+  }
+
+  // 2. رسائل الترحيب الحماسية مخصصة لكل مسار
+  const welcomeByTrack = {
+    muscle: 'أهلاً بيك يا وحش في مسار بناء العضلات! 💪🔥 أنا سينباي رفيقك الشخصي، جاهز نكسر الأوزان ونبني عضل صافي؟ يلا بينا نبدأ!',
+    weightloss: 'منور الدنيا يا بطل في مسار الرشاقة وحرق الدهون! 🔥🚀 أنا سينباي معاك خطوة بخطوة، جاهز ننسف الدهون ونوصل لأقوى فورمة؟ يلا بينا!',
+    medical: 'أهلاً بيك يا بطل في مسار الصحة والتوازن! 🌿❤️ أنا سينباي رفيقك اليومي، سوا هنظبط سكرك وضغطك وصحتك بأمان وحيوية.. يلا نبدأ رحلتنا!'
+  };
+
+  // 3. بنك الرسائل المفاجئة حسب كل مسار
+  const messagesByTrack = {
+    muscle: [
+      'يا وحش! طاقتك كام من 10 النهاردة قبل التمرين؟ ⚡💪',
+      'أكلت حصتك من البروتين النهاردة ولا لسه؟ عضلاتك مستنية التغذية 🥩🔥',
+      'قولي إيه المكونات المتوفرة عندك في المطبخ دلوقتي أقترحلك وجبة ضخامة صافية 🍳💪',
+      'كوباية مية كبيرة دلوقتي عشان الاستشفاء العضلي والباور في الجيم 💧🏋️‍♂️',
+      'تمرينة النهاردة هتكسر الدنيا! جاهز ولا محتاج تسخين وتجهيز؟ 🔥'
+    ],
+    weightloss: [
+      'يا بطل! طاقتك كام من 10 النهاردة؟ طمني عليك يا وحش ⚡🔥',
+      'مشيت النهاردة ولا لسه؟ 20 دقيقة حركة دلوقتي هترفع الحرق للسما 🚶‍♂️🔥',
+      'قولي إيه المكونات اللي عندك في المطبخ دلوقتي وأنا أظبطلك وجبة خفيفة ومشبعة 🥗✨',
+      'كوباية مية كبيرة أو شاي أخضر / قرفة دلوقتي يظبط مودك ويسد الشهية ☕💧',
+      'ميعاد وجبتك قرب! افتكر تبدأ بالخضار والبروتين عشان تحس بالشبع أسرع 🍽️💪'
+    ],
+    medical: [
+      'أهلاً يا بطل! طمني، مستوى طاقتك ونشاطك كام من 10 النهاردة؟ 🌿⚡',
+      'مشيت النهاردة لو حتى 15 دقيقة بعد الأكل؟ المشي الخفيف بيظبط السكر والضغط فوراً 🚶‍♂️❤️',
+      'قولي إيه المكونات المتوفرة عندك في البيت دلوقتي أقترحلك وجبة صحية وآمنة تماماً 🥗🌿',
+      'كوباية مية أو مشروب عشبي دافي بدون سكر دلوقتي هيريح جسمك ويظبط حيويتك ☕💧',
+      'ميعاد وجبتك قرب! افتكر تبدأ بالسلطة والبروتين عشان تحافظ على استقرار السكر 🍽️🌿'
+    ]
+  };
+
+  // 4. دالة إرسال إشعار سينباي مع خانة الرد السريع
+  window.senpaiAsk = async function(msg, title = 'سينباي 🔥 | نبض فيت') {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    reg.showNotification(title, {
+      body: msg,
+      icon: './nabd-fit-192.png',
+      vibrate: [200, 100, 200],
+      dir: 'rtl',
+      actions: [{ action: 'reply-senpai', type: 'text', title: 'رد على سينباي 💬' }]
+    });
+  };
+
+  // 5. طلب الإذن + إرسال الترحيب الحماسي المناسب لمسار العميل
+  document.addEventListener('click', async () => {
+    if (!('Notification' in window)) return;
+    const track = detectCurrentTrack();
+
+    if (Notification.permission === 'default') {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        sessionStorage.setItem('senpaiWelcomed', '1');
+        setTimeout(() => senpaiAsk(welcomeByTrack[track]), 3000);
+      }
+    } else if (Notification.permission === 'granted' && !sessionStorage.getItem('senpaiWelcomed')) {
+      sessionStorage.setItem('senpaiWelcomed', '1');
+      setTimeout(() => senpaiAsk(welcomeByTrack[track]), 4000);
+    }
+  }, { once: true });
+
+  // 6. إرسال رسائل المتابعة المفاجئة كل ساعة حسب المسار الحالي
+  setInterval(() => {
+    const h = new Date().getHours();
+    if (h >= 9 && h <= 23) {
+      const track = detectCurrentTrack();
+      const list = messagesByTrack[track] || messagesByTrack.weightloss;
+      const randomMsg = list[Math.floor(Math.random() * list.length)];
+      senpaiAsk(randomMsg);
+    }
+  }, 60 * 60 * 1000);
+})();
+</script>
 </body>
 </html>
 
