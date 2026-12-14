@@ -5866,84 +5866,86 @@ setInterval(inject,1200);
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./service-worker.js');
-    });
+     });
   }
 </script>
 <script>
 (function() {
   const WORKER_URL = 'https://remaco-tech.ahmadelnahel98.workers.dev/';
 
-  // 1. اكتشاف المسار الحالي تلقائياً
+  // 1. اكتشاف المسار الحالي للعميل تلقائياً
   function detectCurrentTrack() {
     const pageText = (document.body.innerText || '') + ' ' + JSON.stringify(localStorage);
-    if (pageText.includes('بناء العضلات') || pageText.includes('muscle')) return 'muscle';
-    if (pageText.includes('الضغط والسكر') || pageText.includes('العلاجي') || pageText.includes('diabetes')) return 'medical';
-    return 'weightloss';
+    if (pageText.includes('بناء العضلات') || pageText.includes('muscle')) return 'بناء العضلات';
+    if (pageText.includes('الضغط والسكر') || pageText.includes('العلاجي') || pageText.includes('diabetes')) return 'الضغط والسكر والسمنة (العلاجي)';
+    return 'خسارة الوزن والتنحيف';
   }
 
-  // 2. رسائل الترحيب الحماسية لكل مسار
-  const welcomeByTrack = {
-    muscle: 'أهلاً بيك يا وحش في مسار بناء العضلات! 💪🔥 أنا سينباي رفيقك الشخصي، جاهز نكسر الأوزان ونبني عضل صافي؟ يلا بينا نبدأ!',
-    weightloss: 'منور الدنيا يا بطل في مسار الرشاقة وحرق الدهون! 🔥🚀 أنا سينباي معاك خطوة بخطوة، جاهز ننسف الدهون ونوصل لأقوى فورمة؟ يلا بينا!',
-    medical: 'أهلاً بيك يا بطل في مسار الصحة والتوازن! 🌿❤️ أنا سينباي رفيقك اليومي، سوا هنظبط سكرك وضغطك وصحتك بأمان وحيوية.. يلا نبدأ رحلتنا!'
-  };
+  // 2. دالة توليد رسالة حية 100% بالذكاء الاصطناعي من Cloudflare Worker
+  async function generateAIMessage(instruction, fallbackText) {
+    try {
+      const res = await fetch(WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: instruction,
+          prompt: instruction,
+          contents: [{ parts: [{ text: instruction }] }]
+        })
+      });
+      const data = await res.json();
+      const aiReply =
+        data.reply ||
+        data.text ||
+        data.response ||
+        data.message ||
+        data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
-  // 3. بنك الرسائل المفاجئة حسب المسار
-  const messagesByTrack = {
-    muscle: [
-      'يا وحش! طاقتك كام من 10 النهاردة قبل التمرين؟ ⚡💪',
-      'أكلت حصتك من البروتين النهاردة ولا لسه؟ عضلاتك مستنية التغذية 🥩🔥',
-      'قولي إيه المكونات المتوفرة عندك في المطبخ دلوقتي أقترحلك وجبة ضخامة صافية 🍳💪',
-      'كوباية مية كبيرة دلوقتي عشان الاستشفاء العضلي والباور في الجيم 💧🏋️‍♂️',
-      'تمرينة النهاردة هتكسر الدنيا! جاهز ولا محتاج تسخين وتجهيز؟ 🔥'
-    ],
-    weightloss: [
-      'يا بطل! طاقتك كام من 10 النهاردة؟ طمني عليك يا وحش ⚡🔥',
-      'مشيت النهاردة ولا لسه؟ 20 دقيقة حركة دلوقتي هترفع الحرق للسما 🚶‍♂️🔥',
-      'قولي إيه المكونات اللي عندك في المطبخ دلوقتي وأنا أظبطلك وجبة خفيفة ومشبعة 🥗✨',
-      'كوباية مية كبيرة أو شاي أخضر / قرفة دلوقتي يظبط مودك ويسد الشهية ☕💧',
-      'ميعاد وجبتك قرب! افتكر تبدأ بالخضار والبروتين عشان تحس بالشبع أسرع 🍽️💪'
-    ],
-    medical: [
-      'أهلاً يا بطل! طمني، مستوى طاقتك ونشاطك كام من 10 النهاردة؟ 🌿⚡',
-      'مشيت النهاردة لو حتى 15 دقيقة بعد الأكل؟ المشي الخفيف بيظبط السكر والضغط فوراً 🚶‍♂️❤️',
-      'قولي إيه المكونات المتوفرة عندك في البيت دلوقتي أقترحلك وجبة صحية وآمنة تماماً 🥗🌿',
-      'كوباية مية أو مشروب عشبي دافي بدون سكر دلوقتي هيريح جسمك ويظبط حيويتك ☕💧',
-      'ميعاد وجبتك قرب! افتكر تبدأ بالسلطة والبروتين عشان تحافظ على استقرار السكر 🍽️🌿'
-    ]
-  };
+      if (aiReply && aiReply.trim().length > 3) {
+        return aiReply.replace(/[*#"]/g, '').trim();
+      }
+    } catch (e) {}
+    return fallbackText;
+  }
 
-  // 4. دالة إرسال إشعار سينباي مع خانة الرد السريع
+  // 3. دالة إرسال الإشعار مع زر الرد السريع وفتح التطبيق
   window.senpaiAsk = async function(msg, title = 'سينباي 🔥 | نبض فيت') {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const reg = await navigator.serviceWorker.ready;
     reg.showNotification(title, {
       body: msg,
       icon: './nabd-fit-192.png',
+      badge: './nabd-fit-192.png',
       vibrate: [200, 100, 200],
       dir: 'rtl',
-      actions: [{ action: 'reply-senpai', type: 'text', title: 'رد على سينباي 💬' }]
+      actions: [
+        { action: 'reply-senpai', type: 'text', title: 'رد على سينباي 💬', placeholder: 'اكتبله هنا...' },
+        { action: 'open-app', title: 'افتح التطبيق 🚀' }
+      ]
     });
   };
 
-  // 5. طلب الإذن + إرسال الترحيب الحماسي
+  // 4. الترحيب الحماسي المولّد بالذكاء الاصطناعي حسب المسار
   document.addEventListener('click', async () => {
     if (!('Notification' in window)) return;
     const track = detectCurrentTrack();
 
+    const sendWelcome = async () => {
+      sessionStorage.setItem('senpaiWelcomed', '1');
+      const prompt = `أنت "سينباي" رفيق الصحة واللياقة في تطبيق نبض فيت. اكتب رسالة ترحيب حماسية جداً ومبتكرة في سطرين بالعامية المصرية لعميل في مسار (${track}) تشجعه يبدأ بقوة دلوقتي.`;
+      const msg = await generateAIMessage(prompt, `أهلاً بيك يا بطل في مسار ${track}! 🔥💪 أنا سينباي معاك لحظة بلحظة، يلا نبدأ بقوة!`);
+      senpaiAsk(msg, 'سينباي 🔥 | نبض فيت');
+    };
+
     if (Notification.permission === 'default') {
       const perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        sessionStorage.setItem('senpaiWelcomed', '1');
-        setTimeout(() => senpaiAsk(welcomeByTrack[track]), 3000);
-      }
+      if (perm === 'granted') setTimeout(sendWelcome, 2000);
     } else if (Notification.permission === 'granted' && !sessionStorage.getItem('senpaiWelcomed')) {
-      sessionStorage.setItem('senpaiWelcomed', '1');
-      setTimeout(() => senpaiAsk(welcomeByTrack[track]), 4000);
+      setTimeout(sendWelcome, 2500);
     }
   }, { once: true });
 
-  // 6. مراقب ذكي: أي فقاعة يظهرها سينباي جوه الصفحة يبعتها فوراً كإشعار على الموبايل
+  // 5. مراقب ذكي: أي فقاعة يظهرها سينباي جوه الصفحة يبعتها فوراً كإشعار
   let lastSenpaiBubble = '';
   const observer = new MutationObserver(() => {
     const bodyText = document.body.innerText || '';
@@ -5958,54 +5960,43 @@ setInterval(inject,1200);
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
-  // 7. استقبال رد العميل من شاشة الإشعارات وإرساله للـ Worker للرد بذكاء حقيقي
+  // 6. استقبال رد العميل من الإشعار والرد عليه حياً بالذكاء الاصطناعي
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', async (event) => {
       if (event.data && event.data.type === 'SENPAI_QUICK_REPLY') {
         const userText = event.data.text;
         const track = detectCurrentTrack();
-        try {
-          const res = await fetch(WORKER_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              message: userText,
-              prompt: `أنت سينباي في تطبيق نبض فيت (مسار: ${track}). رد باختصار شديد وحماس في سطرين على العميل: ${userText}`,
-              contents: [{ parts: [{ text: `أنت سينباي رفيق اللياقة والتغذية في تطبيق نبض فيت (مسار العميل: ${track}). رد بحماس واختصار شديد في سطرين بالعامية المصرية: ${userText}` }] }]
-            })
-          });
-          const data = await res.json();
-          const aiReply =
-            data.reply ||
-            data.text ||
-            data.response ||
-            data.message ||
-            data?.candidates?.[0]?.content?.parts?.[0]?.text;
-
-          if (aiReply) {
-            senpaiAsk(aiReply.replace(/[*#]/g, '').trim());
-          } else {
-            senpaiAsk(`تمام جداً! وصلتني رسالتك: "${userText}" 💪 وأنا متابع معاك!`);
-          }
-        } catch (e) {
-          senpaiAsk(`تسلم يا بطل! سجلت عندك: "${userText}" 💪`);
-        }
+        const prompt = `أنت "سينباي" الصاحب المقرب للعميل في تطبيق نبض فيت (مسار: ${track}). العميل رد عليك من الإشعارات وقال: "${userText}". رد عليه بذكاء واهتمام شخصي في سطرين بالعامية المصرية وشجعه يفتح التطبيق يكمل معاك.`;
+        const aiReply = await generateAIMessage(prompt, `وصلتني رسالتك يا بطل "${userText}" ❤️ اضغط هنا نكمل جوه التطبيق!`);
+        senpaiAsk(aiReply + ' 👇 اضغط هنا نكمل جوه!');
       }
     });
   }
 
-  // 8. إرسال رسائل المتابعة المفاجئة كل ساعة حسب المسار
-  setInterval(() => {
+  // 7. الجدولة الذكية بالذكاء الاصطناعي 100% (رسالة أدبية بالليل + متابعة غذائية كل ساعة بالنهار)
+  setInterval(async () => {
     const h = new Date().getHours();
-    if (h >= 9 && h <= 23) {
-      const track = detectCurrentTrack();
-      const list = messagesByTrack[track] || messagesByTrack.weightloss;
-      const randomMsg = list[Math.floor(Math.random() * list.length)];
-      senpaiAsk(randomMsg);
+    const track = detectCurrentTrack();
+
+    if (h >= 0 && h < 8) {
+      const nightKey = 'senpaiNightNote_' + new Date().toDateString();
+      if (!localStorage.getItem(nightKey)) {
+        localStorage.setItem(nightKey, '1');
+        const nightPrompt = `أنت "سينباي" الصديق الملهم للعميل. اكتب عبارة أدبية بليغة وملهمة عن الإرادة وتجدد الأمل في سطرين باللغة العربية الفصحى الراقية يجدها العميل عند استيقاظه صباحاً بدون أي ذكر للطعام أو الدايت.`;
+        const quote = await generateAIMessage(nightPrompt, 'صباح الخير.. كل فجرٍ هو صفحة بيضاء تكتب فيها انتصارك الجديد على نفسك. صباح الأمل 🌅');
+        senpaiAsk(quote, 'رسالة صباحية من سينباي 🌅');
+      }
+    } else {
+      const dayPrompt = `أنت "سينباي" رفيق التغذية الذكي في تطبيق نبض فيت (مسار العميل: ${track}، الساعة الآن: ${h}:00). اكتب إشعار متابعة قصير ومشوق في سطرين بالعامية المصرية (مرة اسأله عن وجبته، مرة عن شرب الماء أو مشروب صحي، مرة عن مكونات مطبخه لتقترح وجبة، أو عن حركته وطاقته) بأسلوب ودود يستدرجه يفتح التطبيق.`;
+      const msg = await generateAIMessage(dayPrompt, `طمني عليك يا بطل! أخبار وجباتك وميتك إيه النهاردة؟ ادخل التطبيق خليني أتابعك 💪`);
+      senpaiAsk(msg, 'سينباي 💬 | نبض فيت');
     }
   }, 60 * 60 * 1000);
 })();
 </script>
+</body>
+</html>
+
 </body>
 </html>
 
