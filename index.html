@@ -6181,6 +6181,240 @@ setInterval(inject,1200);
   }
 })();
 </script>
+<script>
+(function senpaiFieldFillerAddon() {
+  let pendingValue = null;     // الرقم أو الوقت المطلوب إدخاله (مثل "80" أو "01:27")
+  let pendingSave = false;     // هل العميل طلب الحفظ التلقائي؟
+  let pendingTimer = null;
+
+  // 1. مؤشر اليد البسيط
+  const hand = document.createElement('div');
+  hand.innerHTML = '👆';
+  Object.assign(hand.style, {
+    position: 'fixed', zIndex: '99999999', fontSize: '32px',
+    pointerEvents: 'none', transition: 'all 0.35s ease',
+    opacity: '0', transform: 'translate(-50%, -50%)'
+  });
+  document.body.appendChild(hand);
+
+  function showTap(el) {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    hand.style.left = (r.left + r.width / 2) + 'px';
+    hand.style.top = (r.top + r.height / 2) + 'px';
+    hand.style.opacity = '1';
+    setTimeout(() => { hand.style.opacity = '0'; }, 600);
+  }
+
+  // 2. دالة حقن القيمة في الخانة المفتوحة (تدعم input time و number و text و select)
+  function injectValueIntoOpenField() {
+    if (!pendingValue) return false;
+
+    const inputs = Array.from(document.querySelectorAll('input, select')).filter(el => {
+      if (el.type === 'hidden' || el.type === 'checkbox' || el.type === 'radio') return false;
+      const ph = el.placeholder || '';
+      if (ph.includes('اسأل') || ph.includes('اطلب') || ph.includes('سجّل')) return false;
+      return el.offsetParent !== null;
+    });
+
+    if (!inputs.length) return false;
+
+    // نختار الخانة الأنسب (لو القيمة وقت نختار type="time" أولاً، ولو رقم نختار number/text)
+    const isTime = /^\d{2}:\d{2}$/.test(pendingValue);
+    const target = isTime
+      ? (inputs.find(i => i.type === 'time') || inputs[0])
+      : (inputs.find(i => i.type === 'number' || i.type === 'text') || inputs[0]);
+
+    if (!target) return false;
+
+    showTap(target);
+    target.focus();
+
+    const proto = target.tagName === 'SELECT' ? window.HTMLSelectElement.prototype : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(target, pendingValue);
+    else target.value = pendingValue;
+
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+
+    const shouldSave = pendingSave;
+    pendingValue = null;
+    pendingSave = false;
+
+    // لو العميل طلب الحفظ أو التأكيد ("سجله بنفسك" / "احفظ" / "اضبط")
+    if (shouldSave) {
+      setTimeout(() => {
+        const btns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => b.offsetParent !== null);
+        const saveBtn = btns.find(b => {
+          const t = (b.innerText || '').trim();
+          return ['حفظ', 'تأكيد', 'تسجيل', 'تم', 'ضبط'].some(k => t.includes(k));
+        });
+        if (saveBtn) {
+          showTap(saveBtn);
+          saveBtn.click();
+        }
+      }, 450);
+    }
+    return true;
+  }
+
+  // 3. التقاط القيمة (وقت أو رقم) من رسالة العميل في الشات وتخزينها لمدة 10 ثواني لحد ما النافذة تفتح
+  let lastUserLine = '';
+  const observer = new MutationObserver(() => {
+    // أولاً: لو فيه قيمة منتظرة والخانة فتحت قدامنا دلوقتي، اكتبها فوراً
+    if (pendingValue) {
+      injectValueIntoOpenField();
+    }
+
+    // ثانياً: قراءة آخر رسالة كتبها المستخدم
+    const nodes = Array.from(document.querySelectorAll('div, p, span'))
+      .filter(el => el.children.length === 0 && el.offsetParent !== null);
+
+    for (let i = nodes.length - 1; i >= Math.max(0, nodes.length - 10); i--) {
+      const txt = (nodes[i].innerText || '').trim();
+      if (!txt || txt === lastUserLine || txt.length > 120) continue;
+      if (txt.includes('مش بقدر') || txt.includes('لم أستطع') || txt.includes('يا بطل') || txt.includes('مفتوحة قدامك')) continue;
+
+      const timeMatch = txt.match(/(\d{1,2}):(\d{2})/);
+      const numMatch = txt.match(/(\d+(\.\d+)?)/);
+
+      if (timeMatch || (numMatch && /(سجل|اكتب|حط|وزن|سكر|ضغط|موعد|وجب|اظبط|اضبط)/.test(txt))) {
+        lastUserLine = txt;
+        pendingValue = timeMatch
+          ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`
+          : numMatch[1];
+        pendingSave = /(سجله|سجلها|احفظ|أكد|اظبط|اضبط)/.test(txt);
+
+        clearTimeout(pendingTimer);
+        pendingTimer = setTimeout(() => { pendingValue = null; }, 10000);
+
+        // محاولة فورية لو الخانة مفتوحة أصلاً، أو هيشتغل تلقائياً أول ما النافذة تفتح
+        setTimeout(injectValueIntoOpenField, 300);
+        break;
+      }
+    }
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+<script>
+(function enableDigitalMealClock() {
+  function upgradeTimeInputs() {
+    document.querySelectorAll('input[type="time"]').forEach(origInput => {
+      if (origInput.dataset.digitalUpgraded) return;
+      origInput.dataset.digitalUpgraded = '1';
+
+      // إخفاء ساعة العقارب الافتراضية مع إبقائها مربوطة بالكود الأصلي للتطبيق
+      origInput.style.position = 'absolute';
+      origInput.style.opacity = '0';
+      origInput.style.pointerEvents = 'none';
+      origInput.style.width = '1px';
+      origInput.style.height = '1px';
+
+      // إنشاء حاوية الساعة الرقمية الأنيقة
+      const wrapper = document.createElement('div');
+      wrapper.dir = 'ltr';
+      Object.assign(wrapper.style, {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '6px',
+        background: '#f8faf9',
+        border: '2px solid #1b4332',
+        borderRadius: '12px',
+        padding: '6px 12px',
+        margin: '4px auto',
+        fontFamily: 'inherit'
+      });
+
+      const inputStyle = {
+        width: '48px',
+        height: '42px',
+        textAlign: 'center',
+        fontSize: '20px',
+        fontWeight: 'bold',
+        color: '#1b4332',
+        background: '#ffffff',
+        border: '1px solid #cbd5e1',
+        borderRadius: '8px',
+        outline: 'none'
+      };
+
+      const hhInput = document.createElement('input');
+      hhInput.type = 'number';
+      hhInput.inputMode = 'numeric';
+      hhInput.min = '0';
+      hhInput.max = '23';
+      hhInput.placeholder = 'HH';
+      Object.assign(hhInput.style, inputStyle);
+
+      const colon = document.createElement('span');
+      colon.textContent = ':';
+      Object.assign(colon.style, { fontSize: '22px', fontWeight: 'bold', color: '#1b4332' });
+
+      const mmInput = document.createElement('input');
+      mmInput.type = 'number';
+      mmInput.inputMode = 'numeric';
+      mmInput.min = '0';
+      mmInput.max = '59';
+      mmInput.placeholder = 'MM';
+      Object.assign(mmInput.style, inputStyle);
+
+      // ملء القيم الحالية إن وجدت
+      if (origInput.value && origInput.value.includes(':')) {
+        const [h, m] = origInput.value.split(':');
+        hhInput.value = h;
+        mmInput.value = m;
+      }
+
+      // مزامنة الأرقام المكتوبة مع الخانة الأصلية للتطبيق فوراً
+      function syncToOriginal() {
+        let h = parseInt(hhInput.value, 10);
+        let m = parseInt(mmInput.value, 10);
+        if (isNaN(h)) h = 0;
+        if (isNaN(m)) m = 0;
+        if (h > 23) { h = 23; hhInput.value = '23'; }
+        if (h < 0)  { h = 0;  hhInput.value = '00'; }
+        if (m > 59) { m = 59; mmInput.value = '59'; }
+        if (m < 0)  { m = 0;  mmInput.value = '00'; }
+
+        const formatted = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(origInput, formatted);
+        else origInput.value = formatted;
+
+        origInput.dispatchEvent(new Event('input', { bubbles: true }));
+        origInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      hhInput.addEventListener('input', () => {
+        if (hhInput.value.length >= 2) mmInput.focus();
+        syncToOriginal();
+      });
+      mmInput.addEventListener('input', syncToOriginal);
+
+      // تحديث الخانتين الرقميتين لو سينباي عدّل القيمة برمجياً
+      origInput.addEventListener('change', () => {
+        if (origInput.value && origInput.value.includes(':')) {
+          const [h, m] = origInput.value.split(':');
+          hhInput.value = h;
+          mmInput.value = m;
+        }
+      });
+
+      wrapper.appendChild(hhInput);
+      wrapper.appendChild(colon);
+      wrapper.appendChild(mmInput);
+      origInput.parentNode.insertBefore(wrapper, origInput.nextSibling);
+    });
+  }
+
+  upgradeTimeInputs();
+  new MutationObserver(upgradeTimeInputs).observe(document.body, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>
 
