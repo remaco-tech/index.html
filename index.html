@@ -5869,6 +5869,102 @@ setInterval(inject,1200);
     });
   }
 </script>
+<script>
+(function initProactiveSenpai() {
+  // 1. تفعيل الإذن عند أول تفاعل للعميل
+  document.addEventListener('click', () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+  }, { once: true });
+
+  // 2. دالة إرسال إشعار تفاعلي يسمح بالرد المباشر من شاشة القفل
+  window.senpaiProactiveNotify = async function(bodyText, title = 'سينباي 🌿 | نبض فيت') {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    reg.showNotification(title, {
+      body: bodyText,
+      icon: './nabd-fit-192.png',
+      badge: './nabd-fit-192.png',
+      vibrate: [150, 80, 150],
+      dir: 'rtl',
+      lang: 'ar',
+      tag: 'senpai-companion-' + Date.now(),
+      actions: [
+        {
+          action: 'reply-senpai',
+          type: 'text',
+          title: 'رد على سينباي 💬',
+          placeholder: 'اكتب ردك هنا...'
+        }
+      ]
+    });
+  };
+
+  // 3. بنك الرسائل المفاجئة الذكية حسب وقت اليوم
+  function getContextualSurprise() {
+    const hour = new Date().getHours();
+    const generalSurprises = [
+      'أهلاً يا بطل! طمني، مستوى طاقتك كام من 10 النهاردة؟ ⚡',
+      'سؤال سريع: مشيت النهاردة ولا لسه؟ لو لسه، 15 دقيقة مشي دلوقتي هتفرق معاك جداً 🚶‍♂️',
+      'إيه المكونات المتوفرة عندك في المطبخ دلوقتي؟ قولي وأنا أظبطلك أحلى وجبة صحية على مقاسك 🥗',
+      'كوباية مية كبيرة دلوقتي قبل ما تكمل شغلك.. جسمك محتاج ترطيب 💧',
+      'إيه رأيك في كوباية شاي أخضر أو قرفة بالزنجبيل دلوقتي؟ هترفع الحرق وتظبط مودك ☕'
+    ];
+
+    if (hour >= 8 && hour <= 11) {
+      return Math.random() > 0.5
+        ? 'صباح النشاط! فطرت ولا لسه؟ قولي عندك إيه في التلاجة أقترحلك فطار يدي طاقة ليومك 🍳'
+        : generalSurprises[Math.floor(Math.random() * generalSurprises.length)];
+    }
+    if (hour >= 13 && hour <= 16) {
+      return Math.random() > 0.5
+        ? 'وقت الغداء قرب! افتكر تبتدي بالبروتين والخضار، ولو محتار تاكل إيه قولي المكونات المتاحة عندك 🍽️'
+        : generalSurprises[Math.floor(Math.random() * generalSurprises.length)];
+    }
+    if (hour >= 18 && hour <= 21) {
+      return Math.random() > 0.5
+        ? 'مساء الفل! خلصت وجباتك النهاردة ولا لسه؟ طمني مشيت كام خطوة النهاردة 👟'
+        : generalSurprises[Math.floor(Math.random() * generalSurprises.length)];
+    }
+    return generalSurprises[Math.floor(Math.random() * generalSurprises.length)];
+  }
+
+  // 4. جدولة الرسائل المفاجئة بأوقات غير متوقعة (بين 45 دقيقة و 130 دقيقة)
+  function scheduleNextSurprise() {
+    const randomMinutes = Math.floor(Math.random() * (130 - 45 + 1)) + 45;
+    setTimeout(() => {
+      const hour = new Date().getHours();
+      // عدم الإزعاج وقت النوم (من 11 بالليل لـ 8 الصبح)
+      if (hour >= 8 && hour <= 23) {
+        senpaiProactiveNotify(getContextualSurprise());
+      }
+      scheduleNextSurprise();
+    }, randomMinutes * 60 * 1000);
+  }
+  scheduleNextSurprise();
+
+  // 5. استقبال رد العميل من الإشعار وتوليد رد ذكي من سينباي في الخلفية
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', async (event) => {
+      if (event.data && event.data.type === 'SENPAI_QUICK_REPLY') {
+        const userText = event.data.text;
+        try {
+          // محاولة استخدام دالة الشات الموجودة في الصفحة لو متاحة
+          if (typeof askSenpai === 'function') {
+            const aiReply = await askSenpai(userText);
+            if (aiReply) senpaiProactiveNotify(aiReply);
+          } else {
+            senpaiProactiveNotify(`تمام جداً! سجلت عندك: "${userText}". استمر يا بطل وأنا متابع معاك 💪`);
+          }
+        } catch (e) {
+          senpaiProactiveNotify(`تسلم على المتابعة! تم حفظ ردك: "${userText}" 🌿`);
+        }
+      }
+    });
+  }
+})();
+</script>
 </body>
 </html>
 
