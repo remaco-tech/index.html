@@ -6157,6 +6157,30 @@ setInterval(inject,1200);
   chatObserver.observe(document.body, { childList: true, subtree: true });
 })();
 </script>  
+<script>
+(function forceHardwareMicOnly() {
+  // 1. تعطيل التعرف الصوتي المدمج (اللي بيطلع المربع البرتقالي ويكتب <noise>)
+  window.SpeechRecognition = undefined;
+  window.webkitSpeechRecognition = undefined;
+
+  // 2. إجبار المتصفح على فتح ميكروفون الهاردوير (النقطة الحمراء) بأعلى نقاء صوت
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    const origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = function(constraints) {
+      if (constraints && constraints.audio) {
+        constraints.audio = {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+          sampleRate: 48000
+        };
+      }
+      return origGetUserMedia(constraints);
+    };
+  }
+})();
+</script>
 </body>
 </html>
 
