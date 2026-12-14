@@ -5994,6 +5994,151 @@ setInterval(inject,1200);
   }, 60 * 60 * 1000);
 })();
 </script>
+<script>
+(function initSenpaiAutoPilot() {
+  // 1. إنشاء مؤشر اليد الذكية (Ghost Hand) اللي بيظهر قدام العميل وهو بينفذ
+  const hand = document.createElement('div');
+  hand.innerHTML = '👆';
+  Object.assign(hand.style, {
+    position: 'fixed',
+    zIndex: '999999',
+    fontSize: '30px',
+    pointerEvents: 'none',
+    transition: 'all 0.55s cubic-bezier(0.22, 1, 0.36, 1)',
+    opacity: '0',
+    transform: 'translate(-50%, -50%)',
+    filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.3))'
+  });
+  document.body.appendChild(hand);
+
+  function moveAndClick(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    hand.style.left = (rect.left + rect.width / 2) + 'px';
+    hand.style.top = (rect.top + rect.height / 2) + 'px';
+    hand.style.opacity = '1';
+
+    setTimeout(() => {
+      hand.style.transform = 'translate(-50%, -50%) scale(0.8)';
+      el.focus && el.focus();
+      el.click();
+      setTimeout(() => {
+        hand.style.transform = 'translate(-50%, -50%) scale(1)';
+        hand.style.opacity = '0';
+      }, 450);
+    }, 550);
+    return true;
+  }
+
+  function fillInputVisibly(inputEl, val) {
+    if (!inputEl) return false;
+    moveAndClick(inputEl);
+    setTimeout(() => {
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (nativeSetter) nativeSetter.call(inputEl, val);
+      else inputEl.value = val;
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }, 650);
+    return true;
+  }
+
+  // 2. البحث عن أي زر أو تبويب أو خانة في الصفحة بالاسم أو المعنى
+  function findTargetElement(keywords) {
+    const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], .nav-item, [onclick], label'));
+    for (const kw of keywords) {
+      const found = candidates.find(el => {
+        const txt = (el.innerText || el.getAttribute('aria-label') || el.title || '').trim();
+        return txt.includes(kw) && el.offsetParent !== null;
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  // 3. تنفيذ الأوامر تلقائياً عند إرسال رسالة لسينباي
+  function executeUserCommand(text) {
+    const clean = text.trim();
+
+    // أ) ضبط وقت / موعد (مثلاً: "اضبطها 1:18" أو "روح اظبطها انت")
+    const timeMatch = clean.match(/(\d{1,2}):(\d{2})/);
+    const visibleTimeInput = Array.from(document.querySelectorAll('input[type="time"], input[type="text"], input[type="number"]'))
+      .find(inp => inp.offsetParent !== null && !inp.closest('#senpaiChat, .chat-input, [class*="chat"]'));
+
+    if (timeMatch && visibleTimeInput) {
+      const hh = timeMatch[1].padStart(2, '0');
+      const mm = timeMatch[2];
+      fillInputVisibly(visibleTimeInput, `${hh}:${mm}`);
+      return;
+    }
+
+    // ب) لو قاله "اظبطها انت" وفيه خانة مفتوحة قدامه فيها قيمة مقترحة أو فاضية
+    if ((clean.includes('اظبط') || clean.includes('اضبط') || clean.includes('عدل')) && visibleTimeInput) {
+      if (visibleTimeInput.type === 'time' && !visibleTimeInput.value) {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        fillInputVisibly(visibleTimeInput, `${hh}:${mm}`);
+      } else {
+        moveAndClick(visibleTimeInput);
+      }
+      return;
+    }
+
+    // ج) إدخال رقم في خانة مفتوحة (وزن، سكر، ضغط، سعرات)
+    const numMatch = clean.match(/(\d+(\.\d+)?)/);
+    if (numMatch && visibleTimeInput && (clean.includes('سجل') || clean.includes('اكتب') || clean.includes('حط') || clean.includes('وزن') || clean.includes('سكر'))) {
+      fillInputVisibly(visibleTimeInput, numMatch[1]);
+      return;
+    }
+
+    // د) فتح أي تبويب أو نافذة بالاسم
+    const navMap = [
+      { keys: ['وجبات', 'الوجبات', 'أكل', 'فطار', 'غداء', 'عشاء'], targets: ['الوجبات', 'وجبات'] },
+      { keys: ['متابعة', 'المتابعة', 'تحليل', 'تحاليل', 'سكر', 'ضغط'], targets: ['المتابعة', 'متابعة', 'سجل تحليل'] },
+      { keys: ['سجل', 'السجل', 'تاريخ'], targets: ['السجل', 'سجل'] },
+      { keys: ['رئيسية', 'الرئيسية', 'هوم'], targets: ['الرئيسية'] },
+      { keys: ['وزن', 'الوزن', 'قياساتي', 'خصر'], targets: ['تحديث الوزن', 'قياساتي'] },
+      { keys: ['موعد', 'تعديل الموعد', 'ميعاد'], targets: ['تعديل الموعد', 'تعديل', 'الموعد'] },
+      { keys: ['دعم', 'الدعم الفني'], targets: ['الدعم الفني'] }
+    ];
+
+    for (const item of navMap) {
+      if (item.keys.some(k => clean.includes(k))) {
+        const target = findTargetElement(item.targets);
+        if (target) {
+          moveAndClick(target);
+          // لو طلب ضبط بعد الفتح، ننتظر نص ثانية ونبحث عن خانة الإدخال اللي فتحت
+          setTimeout(() => {
+            const openedInput = Array.from(document.querySelectorAll('input[type="time"], input[type="number"], input[type="text"]'))
+              .find(inp => inp.offsetParent !== null && !inp.closest('#senpaiChat, .chat-input, [class*="chat"]'));
+            if (openedInput) moveAndClick(openedInput);
+          }, 800);
+          return;
+        }
+      }
+    }
+  }
+
+  // 4. التقاط رسالة العميل من صندوق الشات لحظة إرسالها
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+      const val = e.target.value;
+      if (val && val.trim().length > 1) executeUserCommand(val);
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const chatContainer = btn.closest('div, form');
+    const chatInput = chatContainer && chatContainer.querySelector('input[type="text"], textarea');
+    if (chatInput && chatInput.value && chatInput.value.trim().length > 1) {
+      executeUserCommand(chatInput.value);
+    }
+  }, true);
+})();
+</script>
 </body>
 </html>
 
