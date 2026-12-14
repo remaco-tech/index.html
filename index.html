@@ -6049,6 +6049,22 @@ setInterval(inject,1200);
   }, 60 * 60 * 1000);
 })();
 </script>
+<script>
+  // مراقب ذكي: أي رسالة يظهرها سينباي جوه الصفحة يبعتها فوراً كإشعار على الموبايل
+  let lastSenpaiBubble = '';
+  const observer = new MutationObserver(() => {
+    const bodyText = document.body.innerText || '';
+    const match = bodyText.match(/سينباي\s*-\s*Senpai\s*\n([^\n]+)/);
+    if (match && match[1]) {
+      const msg = match[1].trim();
+      if (msg && msg !== lastSenpaiBubble && typeof senpaiAsk === 'function') {
+        lastSenpaiBubble = msg;
+        senpaiAsk(msg);
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+</script>
 </body>
 </html>
 
