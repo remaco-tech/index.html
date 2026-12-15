@@ -5861,9 +5861,6 @@ setInterval(inject,1200);
 })();
 </script>
   <script>
-// ============================================================================
-// Micro-Task 5: ربط الواجهة بالـ Service Worker (تفريغ الطابور + التوجيه + السياق)
-// ============================================================================
 (function initSenpaiBridge() {
   const SENPAI_WORKER = 'https://remaco-tech.ahmadelnahel98.workers.dev/';
 
@@ -6057,11 +6054,6 @@ setInterval(inject,1200);
     outline: 3px solid #ef4444 !important;
   }
 </style>
-
-<script>
-// ============================================================================
-// Micro-Task 7: الضغط المطول للأمر الصوتي الفوري + الاستماع المباشر من الإشعارات
-// ============================================================================
 (function initSenpaiVoiceAndHold() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRec) return;
