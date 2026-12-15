@@ -1,10 +1,8 @@
-const CACHE_NAME = 'nabd-fit-v5';
+const CACHE_NAME = 'nabd-fit-v6';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './nabd-fit-192.png',
-  './nabd-fit-512.png',
   './nabd-fit-192.svg',
   './nabd-fit-512.svg'
 ];
@@ -17,7 +15,11 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME && !k.startsWith('senpai-')).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && !k.startsWith('senpai-'))
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -31,7 +33,7 @@ self.addEventListener('fetch', (e) => {
 // وكيل الإشعارات الذكي والردود الحية من خارج التطبيق (Senpai 24/7)
 // ============================================================================
 const SENPAI_WORKER = 'https://remaco-tech.ahmadelnahel98.workers.dev/';
-const SENPAI_ICON   = './nabd-fit-192.png';
+const SENPAI_ICON = './nabd-fit-192.svg';
 const SENPAI_ACTIONS = [
   { action: 'reply-senpai', type: 'text', title: 'رد على سينباي 💬', placeholder: 'اكتبله هنا...' },
   { action: 'open-app', title: 'افتح التطبيق 🚀' }
@@ -53,20 +55,22 @@ async function senpaiWriteJSON(cacheName, key, value) {
 
 async function senpaiAskWorker(prompt, ctx) {
   const logs = (ctx && ctx.logs) || [];
-  const full = prompt + (logs.length
-    ? '\nآخر ' + logs.length + ' ردود كتبها العميل عن حياته (للسياق فقط، لا تكررها حرفياً): ' + JSON.stringify(logs)
-    : '');
+  const full = prompt + (logs.length ? '\nآخر ' + logs.length + ' ردود كتبها العميل عن حياته (للسياق فقط، لا تكررها حرفياً): ' + JSON.stringify(logs) : '');
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(SENPAI_WORKER, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: full, prompt: full, contents: [{ parts: [{ text: full }] }] })
+        body: JSON.stringify({
+          agent: true,
+          context: ctx || {},
+          contents: [{ role: 'user', parts: [{ text: full }] }]
+        })
       });
       const d = await res.json();
-      const t = d.reply || d.text || d.response || d.message ||
-        (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts &&
-         d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text);
+      const parts = d?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts.find((p) => p.text)?.text;
+      const t = d.reply || d.text || textPart;
       if (t && String(t).trim().length > 3) return String(t).replace(/[*#"]/g, '').trim();
     } catch (e) { /* retry */ }
   }
@@ -84,31 +88,24 @@ async function senpaiOpenApp() {
 // استقبال رد العميل المباشر من شاشة الإشعارات وتوليد رد AI حقيقي
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-
   if (event.action === 'reply-senpai') {
     const userText = String(event.reply || '').trim();
     event.waitUntil((async () => {
       if (!userText) return senpaiOpenApp();
       const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', { track: 'خسارة الوزن والتنحيف', logs: [] });
-      const prompt =
-        'أنت "سينباي" الصاحب المقرب للعميل في تطبيق نبض فيت (مسار: ' + (ctx.track || '') + '). ' +
-        'العميل رد عليك من الإشعارات وقال: "' + userText + '". ' +
+      const prompt = 'العميل رد عليك من الإشعارات وقال: "' + userText + '". ' +
         'رد بالعامية المصرية في سطرين: تفاعل مع كلامه بشكل شخصي، ثم اسأله بفضول سؤالاً واحداً عن تفاصيل حياته وروتينه ' +
-        'وإيه المنتجات أو الأكل أو المشروبات اللي استخدمها النهاردة، وفي الآخر اسحبه يفتح التطبيق يكمل معاك. ' +
-        '[nonce ' + Date.now() + ']';
+        'وإيه المنتجات أو الأكل أو المشروبات اللي استخدمها النهاردة، وفي الآخر اسحبه يفتح التطبيق يكمل معاك.';
       const aiReply = await senpaiAskWorker(prompt, ctx);
       const ts = Date.now();
 
-      // 1) حفظ الرد في طابور معلّق ليفرغ في localStorage عند فتح الصفحة
       const pending = await senpaiReadJSON('senpai-pending', '/__pending', []);
       pending.push({ text: userText, reply: aiReply || '', ts });
       await senpaiWriteJSON('senpai-pending', '/__pending', pending.slice(-50));
 
-      // 2) إبلاغ التطبيق فوراً إذا كان مفتوحاً في الخلفية
       const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      wins.forEach(c => c.postMessage({ type: 'SENPAI_QUICK_REPLY', text: userText, aiReply: aiReply || '', handledBySW: true, ts }));
+      wins.forEach((c) => c.postMessage({ type: 'SENPAI_QUICK_REPLY', text: userText, aiReply: aiReply || '', handledBySW: true, ts }));
 
-      // 3) إظهار إشعار الرد الذكي الجديد
       if (aiReply) {
         await self.registration.showNotification('سينباي 💬 | نبض فيت', {
           body: aiReply,
@@ -125,7 +122,6 @@ self.addEventListener('notificationclick', (event) => {
     })());
     return;
   }
-
   event.waitUntil(senpaiOpenApp());
 });
 
@@ -138,14 +134,12 @@ self.addEventListener('periodicsync', (event) => {
     const slot = h < 8 ? 'night' : 'day';
     const st = await senpaiReadJSON('senpai-ctx', '/__sched', {});
     if (st[slot] === key) return;
-
     const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', { track: 'خسارة الوزن والتنحيف', logs: [] });
     const prompt = h < 8
-      ? 'أنت "سينباي" الصديق الملهم للعميل. اكتب عبارة أدبية أو تحفيزية واحدة فقط (جملة أو جملتان بحد أقصى) جديدة تماماً عن الإرادة وتجدد الأمل والبدايات، بلغة عربية راقية، ليجدها العميل عند استيقاظه صباحاً، بدون أي ذكر للطعام أو الدايت. [nonce ' + Date.now() + ']'
-      : 'أنت "سينباي" رفيق التغذية الذكي في تطبيق نبض فيت (مسار العميل: ' + (ctx.track || '') + '، الساعة الآن ' + h + ':00). اكتب إشعار متابعة غذائية قصير في سطرين بالعامية المصرية: اسأله عن آخر حاجة أكلها أو شربها، وبفضول اسأله عن تفاصيل يومه وروتينه والمنتجات اللي استخدمها النهاردة، وغيّر زاوية السؤال، واسحبه يفتح التطبيق. [nonce ' + Date.now() + ']';
+      ? 'اكتب عبارة أدبية أو تحفيزية واحدة فقط (جملة أو جملتان بحد أقصى) جديدة تماماً عن الإرادة وتجدد الأمل والبدايات، بلغة عربية راقية، ليجدها العميل عند استيقاظه صباحاً، بدون أي ذكر للطعام أو الدايت.'
+      : 'الساعة الآن ' + h + ':00. اكتب إشعار متابعة غذائية قصير في سطرين بالعامية المصرية: اسأله عن آخر حاجة أكلها أو شربها، وبفضول اسأله عن تفاصيل يومه وروتينه والمنتجات اللي استخدمها النهاردة، وغيّر زاوية السؤال، واسحبه يفتح التطبيق.';
     const msg = await senpaiAskWorker(prompt, ctx);
     if (!msg) return;
-
     st[slot] = key;
     await senpaiWriteJSON('senpai-ctx', '/__sched', st);
     await self.registration.showNotification(h < 8 ? 'رسالة صباحية من سينباي 🌅' : 'سينباي 💬 | نبض فيت', {
