@@ -15,11 +15,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k !== CACHE_NAME && !k.startsWith('senpai-'))
-          .map((k) => caches.delete(k))
-      )
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && !k.startsWith('senpai-')).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -30,128 +26,74 @@ self.addEventListener('fetch', (e) => {
 });
 
 // ============================================================================
-// وكيل الإشعارات الذكي والردود الحية من خارج التطبيق (Senpai 24/7)
+// Micro-Task 1: شريط الإشعار الدائم والاستقبال الصوتي السريع
 // ============================================================================
 const SENPAI_WORKER = 'https://remaco-tech.ahmadelnahel98.workers.dev/';
 const SENPAI_ICON = './nabd-fit-192.svg';
+
 const SENPAI_ACTIONS = [
-  { action: 'reply-senpai', type: 'text', title: 'رد على سينباي 💬', placeholder: 'اكتبله هنا...' },
-  { action: 'open-app', title: 'افتح التطبيق 🚀' }
+  { action: 'reply-senpai', type: 'text', title: '🎤 رد صوتي/كتابي', placeholder: 'اضغط على الميكروفون في الكيبورد واحكي...' },
+  { action: 'voice-now', title: '🎙️ أمر صوتي مباشر' }
 ];
 
-async function senpaiReadJSON(cacheName, key, fallback) {
-  try {
-    const r = await (await caches.open(cacheName)).match(key);
-    return r ? await r.json() : fallback;
-  } catch (e) {
-    return fallback;
-  }
+// إظهار وتثبيت إشعار سينباي الدائم
+async function showPersistentSenpai(bodyText, titleText = 'سينباي معاك لحظة بلحظة ⚡') {
+  await self.registration.showNotification(titleText, {
+    body: bodyText,
+    icon: SENPAI_ICON,
+    badge: SENPAI_ICON,
+    dir: 'rtl',
+    lang: 'ar',
+    tag: 'senpai-persistent-bar',
+    renotify: true,
+    requireInteraction: true,
+    actions: SENPAI_ACTIONS
+  });
 }
 
-async function senpaiWriteJSON(cacheName, key, value) {
-  const c = await caches.open(cacheName);
-  await c.put(key, new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } }));
-}
-
-async function senpaiAskWorker(prompt, ctx) {
-  const logs = (ctx && ctx.logs) || [];
-  const full = prompt + (logs.length ? '\nآخر ' + logs.length + ' ردود كتبها العميل عن حياته (للسياق فقط، لا تكررها حرفياً): ' + JSON.stringify(logs) : '');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(SENPAI_WORKER, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agent: true,
-          context: ctx || {},
-          contents: [{ role: 'user', parts: [{ text: full }] }]
-        })
-      });
-      const d = await res.json();
-      const parts = d?.candidates?.[0]?.content?.parts || [];
-      const textPart = parts.find((p) => p.text)?.text;
-      const t = d.reply || d.text || textPart;
-      if (t && String(t).trim().length > 3) return String(t).replace(/[*#"]/g, '').trim();
-    } catch (e) { /* retry */ }
-  }
-  return null;
-}
-
-async function senpaiOpenApp() {
-  const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  for (const c of list) {
-    if ('focus' in c) return c.focus();
-  }
-  return self.clients.openWindow('./index.html');
-}
-
-// استقبال رد العميل المباشر من شاشة الإشعارات وتوليد رد AI حقيقي
+// استقبال الضغط على الإشعار أو أزراره
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  if (event.action === 'reply-senpai') {
-    const userText = String(event.reply || '').trim();
+  // 1. زر الأمر الصوتي المباشر (يفتح التطبيق في وضع الاستماع الصوتي فوراً)
+  if (event.action === 'voice-now') {
     event.waitUntil((async () => {
-      if (!userText) return senpaiOpenApp();
-      const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', { track: 'خسارة الوزن والتنحيف', logs: [] });
-      const prompt = 'العميل رد عليك من الإشعارات وقال: "' + userText + '". ' +
-        'رد بالعامية المصرية في سطرين: تفاعل مع كلامه بشكل شخصي، ثم اسأله بفضول سؤالاً واحداً عن تفاصيل حياته وروتينه ' +
-        'وإيه المنتجات أو الأكل أو المشروبات اللي استخدمها النهاردة، وفي الآخر اسحبه يفتح التطبيق يكمل معاك.';
-      const aiReply = await senpaiAskWorker(prompt, ctx);
-      const ts = Date.now();
-
-      const pending = await senpaiReadJSON('senpai-pending', '/__pending', []);
-      pending.push({ text: userText, reply: aiReply || '', ts });
-      await senpaiWriteJSON('senpai-pending', '/__pending', pending.slice(-50));
-
-      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      wins.forEach((c) => c.postMessage({ type: 'SENPAI_QUICK_REPLY', text: userText, aiReply: aiReply || '', handledBySW: true, ts }));
-
-      if (aiReply) {
-        await self.registration.showNotification('سينباي 💬 | نبض فيت', {
-          body: aiReply,
-          icon: SENPAI_ICON,
-          badge: SENPAI_ICON,
-          dir: 'rtl',
-          lang: 'ar',
-          vibrate: [200, 100, 200],
-          tag: 'senpai-reply',
-          renotify: true,
-          actions: SENPAI_ACTIONS
-        });
+      const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const c of list) {
+        if ('focus' in c) {
+          await c.focus();
+          c.postMessage({ type: 'SENPAI_START_VOICE' });
+          return;
+        }
       }
+      return self.clients.openWindow('./index.html?senpai_voice=1');
     })());
     return;
   }
-  event.waitUntil(senpaiOpenApp());
+
+  // 2. زر الرد الصوتي/الكتابي السريع من الإشعار
+  if (event.action === 'reply-senpai') {
+    const userText = String(event.reply || '').trim();
+    event.waitUntil((async () => {
+      if (!userText) return;
+      // تحديث الشريط الدائم مبدئياً لتأكيد الاستلام (سنربط ذكاء الـ Worker في المهمة 2)
+      await showPersistentSenpai(`جاري معالجة: "${userText}"... ⏳`, 'سينباي 💬');
+    })());
+    return;
+  }
+
+  // 3. الضغط على جسم الإشعار نفسه -> يفتح التطبيق
+  event.waitUntil(self.clients.openWindow('./index.html'));
 });
 
-// الجدولة الاستباقية 24/7 في الخلفية (Periodic Background Sync)
-self.addEventListener('periodicsync', (event) => {
-  if (event.tag !== 'senpai-hourly') return;
-  event.waitUntil((async () => {
-    const now = new Date(), h = now.getHours(), today = now.toDateString();
-    const key = h < 8 ? 'night#' + today : 'day#' + today + '#' + h;
-    const slot = h < 8 ? 'night' : 'day';
-    const st = await senpaiReadJSON('senpai-ctx', '/__sched', {});
-    if (st[slot] === key) return;
-    const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', { track: 'خسارة الوزن والتنحيف', logs: [] });
-    const prompt = h < 8
-      ? 'اكتب عبارة أدبية أو تحفيزية واحدة فقط (جملة أو جملتان بحد أقصى) جديدة تماماً عن الإرادة وتجدد الأمل والبدايات، بلغة عربية راقية، ليجدها العميل عند استيقاظه صباحاً، بدون أي ذكر للطعام أو الدايت.'
-      : 'الساعة الآن ' + h + ':00. اكتب إشعار متابعة غذائية قصير في سطرين بالعامية المصرية: اسأله عن آخر حاجة أكلها أو شربها، وبفضول اسأله عن تفاصيل يومه وروتينه والمنتجات اللي استخدمها النهاردة، وغيّر زاوية السؤال، واسحبه يفتح التطبيق.';
-    const msg = await senpaiAskWorker(prompt, ctx);
-    if (!msg) return;
-    st[slot] = key;
-    await senpaiWriteJSON('senpai-ctx', '/__sched', st);
-    await self.registration.showNotification(h < 8 ? 'رسالة صباحية من سينباي 🌅' : 'سينباي 💬 | نبض فيت', {
-      body: msg,
-      icon: SENPAI_ICON,
-      badge: SENPAI_ICON,
-      dir: 'rtl',
-      lang: 'ar',
-      vibrate: [200, 100, 200],
-      tag: 'senpai-proactive',
-      renotify: true,
-      actions: SENPAI_ACTIONS
-    });
-  })());
+// إعادة تثبيت الإشعار تلقائياً إذا قام المستخدم بمسحه بالخطأ
+self.addEventListener('notificationclose', (event) => {
+  if (event.notification.tag === 'senpai-persistent-bar') {
+    event.waitUntil(showPersistentSenpai('أنا هنا في الإشعارات لأي قياس، وجبة، أو فضفضة.. دوس ورد بصوتك 🎤'));
+  }
+});
+
+// استقبال أمر التفعيل من صفحة index.html عند فتح التطبيق
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'INIT_PERSISTENT_SENPAI') {
+    event.waitUntil(showPersistentSenpai(event.data.text || 'جاهز أتابع معاك يومك.. دوس ورد بصوتك في أي وقت 🎤'));
+  }
 });
