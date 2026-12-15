@@ -199,3 +199,56 @@ self.addEventListener('message', (event) => {
     event.waitUntil(showPersistentSenpai(event.data.text || 'جاهز أتابع معاك يومك.. دوس ورد بصوتك في أي وقت 🎤'));
   }
 });
+// ============================================================================
+// Micro-Task 4 + 6: رسائل الاستيقاظ الصباحية (أدب وعلم نفس) + النكشات الاستباقية
+// ============================================================================
+async function triggerSenpaiScheduledPulse() {
+  const now = new Date();
+  const h = now.getHours();
+  const today = now.toDateString();
+
+  // نافذة الصباح (من 5:00 إلى 8:59 صباحاً) لرسائل الأدب وعلم النفس
+  const isMorning = h >= 5 && h <= 8;
+  const slot = isMorning ? 'morning' : 'day';
+  const key = isMorning ? 'morning#' + today : 'day#' + today + '#' + h;
+
+  const st = await senpaiReadJSON('senpai-ctx', '/__sched', {});
+  if (st[slot] === key) return;
+
+  const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', {
+    track: 'خسارة الوزن والتنحيف',
+    logs: [],
+    behaviors: []
+  });
+
+  const prompt = isMorning
+    ? 'العميل لسه صاحي من النوم دلوقتي. اكتب له رسالة صباحية قصيرة (جملتين بحد أقصى) عبارة عن تأمل أدبي عميق أو قاعدة في علم النفس الإيجابي عن الإرادة، الوعي بالذات، وتجدد البدايات، بلغة عربية دافئة وملهمة (ممنوع تماماً ذكر الأكل أو الوزن أو الدايت)، واختم بسؤال خفيف يفتح معاه حوار الصبح.'
+    : `الساعة الآن ${h}:00. بناءً على ملف حياة العميل وسلوكه السابق، ابعتله نكشة ذكية في سطرين بالعامية المصرية: اسأله عن آخر حاجة عملها أو أكلها، أو افتح معاه موضوع يخص اهتماماته وروتينه عشان تجمع تفاصيل أكتر عن حياته، وغيّر زاوية السؤال كل مرة.`;
+
+  const aiRes = await senpaiAskWorker(prompt, ctx);
+  if (!aiRes?.reply) return;
+
+  st[slot] = key;
+  await senpaiWriteJSON('senpai-ctx', '/__sched', st);
+
+  // تحديث شريط الإشعار الدائم بالرسالة الصباحية أو النكشة الاستباقية ليرد عليها العميل صوتياً أو كتابياً
+  await showPersistentSenpai(
+    aiRes.reply,
+    isMorning ? 'صباح الخير من سينباي 🌅' : 'سينباي 💬 | نبض فيت'
+  );
+}
+
+// 1. التشغيل التلقائي في الخلفية عبر Periodic Background Sync
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'senpai-hourly') {
+    event.waitUntil(triggerSenpaiScheduledPulse());
+  }
+});
+
+// 2. فحص احتياطي عند أي تنشيط أو رسالة من التطبيق لضمان وصول رسالة الصباح حتى لو تأخر المتصفح
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'CHECK_SENPAI_PULSE') {
+    event.waitUntil(triggerSenpaiScheduledPulse());
+  }
+});
+
