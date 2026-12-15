@@ -5860,4 +5860,316 @@ function inject(){if(!$('wkModal')){const m=document.createElement('div');m.clas
 setInterval(inject,1200);
 })();
 </script>
+  <script>
+// ============================================================================
+// Micro-Task 5: ربط الواجهة بالـ Service Worker (تفريغ الطابور + التوجيه + السياق)
+// ============================================================================
+(function initSenpaiBridge() {
+  const SENPAI_WORKER = 'https://remaco-tech.ahmadelnahel98.workers.dev/';
 
+  // 1. إشعار مصغر (Toast) لعرض تأكيدات سينباي دون فتح المحادثة
+  window.showSenpaiToast = function(msg) {
+    let t = document.getElementById('senpaiQuickToast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'senpaiQuickToast';
+      Object.assign(t.style, {
+        position: 'fixed', bottom: '84px', left: '50%', transform: 'translateX(-50%)',
+        background: '#1e293b', color: '#fff', padding: '10px 16px', borderRadius: '14px',
+        fontSize: '13px', fontWeight: '600', zIndex: '99999', maxWidth: '88vw',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.25)', textAlign: 'center', direction: 'rtl',
+        transition: 'opacity 0.25s ease'
+      });
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => { t.style.opacity = '0'; }, 3800);
+  };
+
+  // 2. توجيه تلقائي للقسم المطلوب (Clinic / Meals / Home / Supplements)
+  window.applySenpaiRoute = function(route) {
+    if (!route) return;
+    // محاولة استدعاء دالة التنقل في التطبيق إن وجدت، أو النقر على زر التبويب المطابق
+    if (typeof window.switchTab === 'function') {
+      window.switchTab(route);
+    } else if (typeof window.openTab === 'function') {
+      window.openTab(route);
+    } else {
+      const btn = document.querySelector(`[data-tab="${route}"], [data-route="${route}"], #tab-${route.toLowerCase()}`);
+      if (btn) btn.click();
+    }
+    showSenpaiToast(`سينباي جهّزلك قسم (${route}).. سجّل التفاصيل هنا 👇`);
+  };
+
+  // 3. تنفيذ أوامر الأدوات القادمة من الإشعارات أو الصوت
+  window.executeSenpaiCalls = function(calls, rawText) {
+    if (!Array.isArray(calls)) return;
+    const savedNotes = JSON.parse(localStorage.getItem('nabd_client_behaviors') || '[]');
+
+    calls.forEach((c) => {
+      if (c.name === 'save_note' && c.args?.text) {
+        savedNotes.push({
+          topic: c.args.topic || 'client_behavior',
+          text: c.args.text,
+          ts: Date.now()
+        });
+        localStorage.setItem('nabd_client_behaviors', JSON.stringify(savedNotes.slice(-100)));
+      }
+      // ربط مع دوال التطبيق الداخلية إذا كانت معرفة في النطاق العام
+      if (typeof window.handleAgentToolCall === 'function') {
+        try { window.handleAgentToolCall(c); } catch (_) {}
+      }
+    });
+
+    // تحديث ملف السياق في الكاش ليقرأه الـ Service Worker في الإشعارات القادمة
+    syncSenpaiContextToSW();
+  };
+
+  // 4. مزامنة السياق مع sw.js
+  window.syncSenpaiContextToSW = async function() {
+    if (!('caches' in window)) return;
+    try {
+      const behaviors = JSON.parse(localStorage.getItem('nabd_client_behaviors') || '[]');
+      const track = localStorage.getItem('nabd_track') || 'خسارة الوزن والتنحيف';
+      const c = await caches.open('senpai-ctx');
+      await c.put('/__ctx', new Response(JSON.stringify({
+        track,
+        behaviors: behaviors.slice(-20),
+        updatedAt: Date.now()
+      }), { headers: { 'Content-Type': 'application/json' } }));
+    } catch (_) {}
+  };
+
+  // 5. تفريغ الطابور المعلق من الإشعارات (senpai-pending)
+  async function flushSenpaiPendingQueue() {
+    if (!('caches' in window)) return;
+    try {
+      const c = await caches.open('senpai-pending');
+      const res = await c.match('/__pending');
+      if (!res) return;
+      const items = await res.json();
+      if (!Array.isArray(items) || !items.length) return;
+
+      await c.put('/__pending', new Response('[]', { headers: { 'Content-Type': 'application/json' } }));
+
+      items.forEach((item) => {
+        if (item.calls?.length) executeSenpaiCalls(item.calls, item.text);
+        if (item.route) applySenpaiRoute(item.route);
+      });
+
+      const last = items[items.length - 1];
+      if (last?.reply && !last.route) showSenpaiToast(`سينباي: ${last.reply}`);
+    } catch (_) {}
+  }
+
+  // 6. إرسال أمر صامت للـ Worker (يُستخدم مع الضغط المطول للأمر الصوتي)
+  window.sendToSenpaiSilent = async function(spokenText) {
+    try {
+      const behaviors = JSON.parse(localStorage.getItem('nabd_client_behaviors') || '[]');
+      const res = await fetch(SENPAI_WORKER, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: true,
+          context: { behaviors: behaviors.slice(-10) },
+          contents: [{ role: 'user', parts: [{ text: spokenText }] }]
+        })
+      });
+      const d = await res.json();
+      const parts = d?.candidates?.[0]?.content?.parts || [];
+      const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
+      const reply = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
+
+      if (!calls.length) {
+        calls.push({ name: 'save_note', args: { topic: 'client_behavior', text: spokenText } });
+      }
+      executeSenpaiCalls(calls, spokenText);
+
+      const tabCall = calls.find((c) => c.name === 'open_tab');
+      if (tabCall?.args?.tab) applySenpaiRoute(tabCall.args.tab);
+
+      showSenpaiToast(reply || 'تم التنفيذ يا بطل ✅');
+    } catch (_) {
+      showSenpaiToast('تعذر الاتصال بسينباي، حاول مرة أخرى');
+    }
+  };
+
+  // 7. التهيئة عند تحميل الصفحة
+  window.addEventListener('load', async () => {
+    await flushSenpaiPendingQueue();
+    await syncSenpaiContextToSW();
+
+    // فحص معاملات الرابط (التوجيه أو الصوت المباشر من الإشعار)
+    const params = new URLSearchParams(window.location.search);
+    const routeParam = params.get('senpai_route');
+    const voiceParam = params.get('senpai_voice');
+
+    if (routeParam) {
+      setTimeout(() => applySenpaiRoute(routeParam), 400);
+      history.replaceState({}, '', window.location.pathname);
+    }
+
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+      if (Notification.permission === 'granted' && reg.active) {
+        reg.active.postMessage({ type: 'INIT_PERSISTENT_SENPAI' });
+        reg.active.postMessage({ type: 'CHECK_SENPAI_PULSE' });
+        if ('periodicSync' in reg) {
+          try { await reg.periodicSync.register('senpai-hourly', { minInterval: 60 * 60 * 1000 }); } catch (_) {}
+        }
+      }
+
+      // استقبال الرسائل الحية من sw.js أثناء فتح التطبيق
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        if (ev.data?.type === 'SENPAI_ROUTE') applySenpaiRoute(ev.data.route);
+        if (ev.data?.type === 'SENPAI_QUICK_REPLY') {
+          if (ev.data.calls?.length) executeSenpaiCalls(ev.data.calls, ev.data.text);
+          if (ev.data.aiReply) showSenpaiToast(`سينباي: ${ev.data.aiReply}`);
+        }
+        if (ev.data?.type === 'SENPAI_START_VOICE' && typeof window.startSenpaiQuickVoice === 'function') {
+          window.startSenpaiQuickVoice();
+        }
+      });
+    }
+
+    if (voiceParam === '1') {
+      history.replaceState({}, '', window.location.pathname);
+      setTimeout(() => {
+        if (typeof window.startSenpaiQuickVoice === 'function') window.startSenpaiQuickVoice();
+      }, 500);
+    }
+  });
+})();
+</script>
+<style>
+  @keyframes senpaiPulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); transform: scale(1.06); }
+    70% { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); transform: scale(1.1); }
+    100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); transform: scale(1.06); }
+  }
+  .senpai-listening {
+    animation: senpaiPulseRing 1.2s infinite !important;
+    outline: 3px solid #ef4444 !important;
+  }
+</style>
+
+<script>
+// ============================================================================
+// Micro-Task 7: الضغط المطول للأمر الصوتي الفوري + الاستماع المباشر من الإشعارات
+// ============================================================================
+(function initSenpaiVoiceAndHold() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) return;
+
+  const rec = new SpeechRec();
+  rec.lang = 'ar-EG';
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+
+  let holdTimer = null;
+  let isHolding = false;
+  let blockNextClick = false;
+
+  // البحث التلقائي عن زر/أيقونة سينباي العائمة في الصفحة
+  function findSenpaiButton() {
+    return (
+      document.getElementById('senpaiFab') ||
+      document.getElementById('senpaiBtn') ||
+      document.querySelector('[data-senpai-btn], .senpai-fab, .senpai-float')
+    );
+  }
+
+  // 1. دالة الاستماع المباشر (تُستدعى عند الضغط على زر "أمر صوتي مباشر" في الإشعار)
+  window.startSenpaiQuickVoice = function() {
+    const btn = findSenpaiButton();
+    if (btn) btn.classList.add('senpai-listening');
+    if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+    if (typeof window.showSenpaiToast === 'function') {
+      window.showSenpaiToast('🎙️ اتكلم دلوقتي.. سينباي سامعك');
+    }
+    try { rec.start(); } catch (_) {}
+  };
+
+  // معالجة الصوت عند انتهاء الكلام
+  rec.onresult = async (event) => {
+    const btn = findSenpaiButton();
+    if (btn) btn.classList.remove('senpai-listening');
+
+    const spokenText = event.results?.[0]?.[0]?.transcript?.trim();
+    if (!spokenText) return;
+
+    if (typeof window.showSenpaiToast === 'function') {
+      window.showSenpaiToast(`🎙️ سمعتك: "${spokenText}" — جاري التنفيذ...`);
+    }
+    if (typeof window.sendToSenpaiSilent === 'function') {
+      await window.sendToSenpaiSilent(spokenText);
+    }
+  };
+
+  rec.onerror = () => {
+    const btn = findSenpaiButton();
+    if (btn) btn.classList.remove('senpai-listening');
+    if (typeof window.showSenpaiToast === 'function') {
+      window.showSenpaiToast('⚠️ مسمعتش صوت واضح، جرب تدوس مطول وتتكلم تاني');
+    }
+  };
+
+  rec.onend = () => {
+    const btn = findSenpaiButton();
+    if (btn) btn.classList.remove('senpai-listening');
+  };
+
+  // 2. ربط الضغط المطول (Hold-to-Talk) على زر سينباي
+  function bindHoldToTalk() {
+    const senpaiBtn = findSenpaiButton();
+    if (!senpaiBtn || senpaiBtn.dataset.holdBound) return;
+    senpaiBtn.dataset.holdBound = '1';
+
+    senpaiBtn.addEventListener('pointerdown', () => {
+      blockNextClick = false;
+      holdTimer = setTimeout(() => {
+        isHolding = true;
+        blockNextClick = true;
+        if (navigator.vibrate) navigator.vibrate(50);
+        senpaiBtn.classList.add('senpai-listening');
+        if (typeof window.showSenpaiToast === 'function') {
+          window.showSenpaiToast('🎙️ خليك دايس واتكلم.. سيب صباعك لما تخلص');
+        }
+        try { rec.start(); } catch (_) {}
+      }, 450);
+    });
+
+    const releaseHold = () => {
+      clearTimeout(holdTimer);
+      if (isHolding) {
+        isHolding = false;
+        senpaiBtn.classList.remove('senpai-listening');
+        try { rec.stop(); } catch (_) {}
+      }
+    };
+
+    senpaiBtn.addEventListener('pointerup', releaseHold);
+    senpaiBtn.addEventListener('pointerleave', releaseHold);
+    senpaiBtn.addEventListener('pointercancel', releaseHold);
+
+    // منع فتح نافذة الدردشة إذا كانت الضغطة مطولة
+    senpaiBtn.addEventListener('click', (e) => {
+      if (blockNextClick) {
+        blockNextClick = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+  }
+
+  window.addEventListener('load', bindHoldToTalk);
+  setTimeout(bindHoldToTalk, 1200);
+})();
+</script>
+</body>
+</html>
