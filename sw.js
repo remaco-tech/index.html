@@ -1,12 +1,10 @@
-;(()=>{const f=self.fetch.bind(self);self.fetch=(u,i)=>{try{if(String(u).includes('remaco-tech.ahmadelnahel98.workers.dev')&&i&&i.body){const b=JSON.parse(i.body);if(b.contents&&!b.agent&&!b.systemInstruction){b.systemInstruction={parts:[{text:'أسلوب الكلام: عامية فصحى خفيفة، أي كلام يومي بسيط وقريب من الفصحى يفهمه أي عربي، وليس فصحى رسمية ولا عامية مغرقة في المحلية. يلغي هذا أي تعليمات أخرى عن اللهجة.'}]};i={...i,body:JSON.stringify(b)}}}}catch(e){}return f(u,i)}})();
-/* NABD FIT — Service Worker v12 (حدّ الردود بعد «شوية وراجعلك»: رد واحد ثم تحويل للتطبيق ثم صمت حتى فتح التطبيق)
-   NABD FIT — Service Worker v11
-   - كاش للتطبيق (يعمل بدون نت)
-   - الرد على سينباي من الإشعار نفسه (نص أو إملاء الكيبورد) دون فتح التطبيق
-   - أي معلومة تُحفظ في طابور (senpai-pending) وتُكتب في السجل أول ما يُفتح التطبيق
-   - سينباي يعلّق على الرد ويسأل سؤالاً يكمل به الحوار
+/* NABD FIT — Service Worker v35 | Pro Merged Edition
+   - متوافق 100% مع NABD FIT Senpai Unified Worker v3.0.0
+   - يدمج حقن أسلوب الكلام (العامية الفصحى الخفيفة) مباشرة داخل askSenpai بدون اعتراض self.fetch
+   - يحافظ على نظام حدّ الردود بعد «شوية وراجعلك» وطابور المزامنة وذاكرة الحوار
+   - يدعم قياس الشبع (record_satiety)، القياسات الجسدية مع التحقق، وأسئلة اليوم التثقيفية
 */
-const CACHE_NAME = 'nabd-fit-v33';
+const CACHE_NAME = 'nabd-fit-v35';
 const KEEP_CACHES = [CACHE_NAME, 'senpai-ctx', 'senpai-pending'];
 const ASSETS = [
   './',
@@ -24,9 +22,11 @@ const SENPAI_TITLE = 'سينباي 💬 | نبض فيت';
 const QUIET_FROM = 23; // لا إشعارات تلقائية من 11م
 const QUIET_TO = 7;    // حتى 7ص (الردود اليدوية تعمل دائماً)
 const PULSE_GAP_MS = 55 * 60 * 1000; // نبضة كل ساعة تقريباً
-const PULSE_USE_AI = false; // false: رسائل النبضة من بنك الرسائل حسب حالة المريض (بدون توليد). true: العودة للتوليد بالذكاء الاصطناعي
+const PULSE_USE_AI = false; // false: من بنك الرسائل حسب حالة المريض (بدون توليد). true: العودة للتوليد بالذكاء الاصطناعي
 
-let SW_LIMIT = null;   // null | 'once' | 'redirect' | 'silent' — حالة الحوار بعد وعد «شوية وراجعلك»
+const TONE_SYSTEM = 'أسلوب الكلام: عامية فصحى خفيفة، أي كلام يومي بسيط وقريب من الفصحى يفهمه أي عربي، وليس فصحى رسمية ولا عامية مغرقة في المحلية. يلغي هذا أي تعليمات أخرى عن اللهجة.';
+
+let SW_LIMIT = null; // null | 'once' | 'redirect' | 'silent'
 const SW_REDIRECT_TEXT = 'لو عندك كلام أو سؤال مهم، تقدر تكمّل معايا جوا التطبيق 🤍';
 
 const SENPAI_ACTIONS = [
@@ -36,7 +36,7 @@ const SENPAI_ACTIONS = [
 
 const ALLOWED_ACTIONS = [
   'record_glucose', 'record_bp', 'record_weight', 'record_waist', 'record_neck', 'record_hip',
-  'record_symptom', 'record_drop', 'record_meal_note', 'record_workout', 'record_note', 'set_meal_time'
+  'record_symptom', 'record_drop', 'record_meal_note', 'record_workout', 'record_satiety', 'record_note', 'set_meal_time'
 ];
 const ROUTES = ['Home', 'Meals', 'Supplements', 'Clinic', 'Logs', 'Support'];
 
@@ -79,7 +79,6 @@ function convoBlock(list) {
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // allSettled: غياب ملف واحد (مثل أيقونة 512) لا يُفشل التثبيت
     await Promise.allSettled(ASSETS.map((a) => cache.add(a)));
     await self.skipWaiting();
   })());
@@ -97,7 +96,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // لا نتدخل في طلبات سينباي/الخارج
+  if (url.origin !== self.location.origin) return;
 
   if (req.mode === 'navigate') {
     event.respondWith((async () => {
@@ -136,10 +135,10 @@ function cleanJSON(t) {
   return String(t || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
 }
 
-/* ---------- الاتصال بسينباي ---------- */
+/* ---------- الاتصال بسينباي (Worker v3.0.0) ---------- */
 async function askSenpai(prompt, maxTokens, temp) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 14000);
+  const timer = setTimeout(() => ctl.abort(), 20000);
   try {
     const res = await fetch(SENPAI_WORKER, {
       method: 'POST',
@@ -148,13 +147,24 @@ async function askSenpai(prompt, maxTokens, temp) {
       body: JSON.stringify({
         model: SENPAI_MODEL,
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: typeof temp === 'number' ? temp : 0.35, topP: 0.9, maxOutputTokens: maxTokens || 500, responseMimeType: 'application/json' }
+        systemInstruction: { parts: [{ text: TONE_SYSTEM }] },
+        generationConfig: {
+          temperature: typeof temp === 'number' ? temp : 0.35,
+          topP: 0.9,
+          maxOutputTokens: maxTokens || 500,
+          responseMimeType: 'application/json'
+        }
       })
     });
     if (!res.ok) return null;
     const d = await res.json();
     const txt = (d?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-    try { return JSON.parse(cleanJSON(txt)); } catch (_) { const m = String(txt).match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : null; }
+    if (!txt) return null;
+    try { return JSON.parse(cleanJSON(txt)); } catch (_) {
+      const m = String(txt).match(/\{[\s\S]*\}/);
+      if (m) { try { return JSON.parse(m[0]); } catch (__) { return null; } }
+      return null;
+    }
   } catch (e) {
     return null;
   } finally {
@@ -180,10 +190,12 @@ function ctxBlock(ctx) {
 function buildReplyPrompt(text, ctx, convo, engaged) {
   const talk = convoBlock(convo);
   const wrap = engaged ? '\n[تعليمات الجلسة — أولوية قصوى لهذا الرد]: العميل في قمة اندماجه معك الآن. أجب بإيجاز ثم اختم بخاتمة احترافية جذابة بصياغتك (جديدة في كل مرة) تخبره فيها بخفة ظل أنك ستتركه يكمل يومه وترجع له بعد قليل بسؤال مهم (مثل «شوية وراجعلك») كي يبقى متعلقاً بك ولا يمل. اجعل question فارغاً في هذا الرد ولا تذكر هذه التعليمات.' : '';
-  return `أنت سينباي، مدرب تغذية ودود وخفيف الدم داخل تطبيق نبض فيت، وبتكلم بعامية فصحى خفيفة وبسيطة. العميل بيرد عليك من الإشعار وهو برّه التطبيق، فاعتبر كلامه ردّاً على آخر رسالة منك. دقة الكلام أهم من الإسهاب: كل جملة لازم تحمل معلومة أو فكرة محددة مرتبطة بكلامه، وممنوع العبارات العامة والمجاملات الفارغة والحشو، ولا تخترع أرقاماً أو وقائع، ولو مش متأكد اسأل سؤالاً محدداً.
+  return `أنت سينباي، مدرب تغذية ودود وخفيف الدم داخل تطبيق نبض فيت، وتكلم بعامية فصحى خفيفة وبسيطة. العميل يرد عليك من الإشعار وهو خارج التطبيق.
+دقة الكلام أهم من الإسهاب: كل جملة لازم تحمل معلومة أو فكرة محددة مرتبطة بكلامه، وممنوع العبارات العامة والمجاملات الفارغة والحشو، ولا تخترع أرقاماً أو وقائع.
 مهمتك:
-1) علّق على رسالته في جملة أو جملتين بدفء ومناغشة لطيفة وتشجيع. لا تشخّص ولا تعد بنتائج ولا تذكر رقماً لم يقله أو لم يرد في السياق. لا تذكر أبداً أنك سجّلت أو حفظت أي شيء. لا تذكر وزنه ولا أي رقم صحي إلا لو ورد في رسالته، ونوّع افتتاحيتك ولا تكرر صياغة أو خاتمة وردت في «آخر كلام بينكما».
-2) تركيزك الأهم جمع المعلومات: اختم بسؤال واحد قصير يكمّل الحوار ويجيب منه معلومة مهمة ناقصة (حسب loggedTodayTypes وglucoseLoggedToday وbpLoggedToday: وجبات، سكر/ضغط، مية، أعراض، أدوية، نشاط، نوم، مزاج). لا تكرر سؤالاً سبق.
+1) علّق على رسالته في جملة أو جملتين بدفء ومناغشة لطيفة وتشجيع. استخدم لقب «يا وحش» لمسار بناء العضلات و«يا بطل» لباقي المسارات. لا تشخّص ولا تعد بنتائج ولا تذكر رقماً لم يقله أو لم يرد في السياق. لا تذكر أبداً أنك سجّلت أو حفظت أي شيء.
+2) اختم بسؤال واحد قصير يكمل الحوار ويجلب منه معلومة مهمة ناقصة (وجبات، شبع، سكر/ضغط، مية، أعراض، أدوية، نشاط، نوم، مزاج). لا تكرر سؤالاً سبق.
+3) السلامة: في هبوط السكر لا تقترح الماء أو الملح أو الليمون أو العسل كعلاج؛ وجّه لقياس السكر واتباع خطة الهبوط المكتوبة من الفريق الطبي. عند فقدان الوعي أو ألم الصدر أو ضيق النفس الشديد أوقف المزاح ووجّه للإسعاف المصري 123 فوراً.
 أعد JSON صالحاً فقط بهذا الشكل: {"reply":"","question":"","route":""}
 route (اختياري) واحد من Home|Meals|Supplements|Clinic|Logs|Support لو محتاج يفتح شاشة لإكمال تسجيل مفصّل، وإلا اتركه فارغاً.
 آخر كلام بينكما:
@@ -192,17 +204,17 @@ ${talk || '(لا يوجد)'}
 رسالة العميل الجديدة: """${text}"""${wrap}`;
 }
 
-/* استخراج المعلومات: تمريرة ذكاء اصطناعي مستقلة، دقيقة، تعيد صياغة كل معلومة (لا تنقل كلام العميل حرفياً) */
+/* استخراج المعلومات: تمريرة ذكاء اصطناعي مستقلة، دقيقة، تعيد صياغة كل معلومة */
 function buildExtractPrompt(text, ctx, convo) {
   const talk = convoBlock(convo);
   return `أنت محلل بيانات صحية دقيق لتطبيق تغذية، ومهمتك استخراج المعلومات من رسالة العميل الجديدة فقط ليراها الأخصائي في سجله.
-استخرج الحقائق الصريحة عن حالته الآن أو عما حدث فعلاً: أكل أو شرب فعلي، عرض صحي، نوم، ماء، نشاط أو تمرين، دواء أو مكمل أخذه، قراءة سكر أو ضغط، قياس جسدي (وزن/خصر/رقبة/حوض)، موعد وجبة.
+استخرج الحقائق الصريحة عن حالته الآن أو عما حدث فعلاً: أكل أو شرب فعلي، عرض صحي، درجة شبع، نوم، ماء، نشاط أو تمرين، دواء أو مكمل أخذه، قراءة سكر أو ضغط، قياس جسدي (وزن/خصر/رقبة/حوض)، موعد وجبة.
 لا تستخرج أبداً: الطلبات والأوامر (مثل «عايز أحدّث الأرقام»)، الأسئلة، المجاملات، النوايا والخطط المستقبلية، الانزعاج من الرسائل أو طلب عدم الإزعاج، ردود «تمام/هههه»، تعليقات سينباي، أو أي شيء لم يقله العميل صراحةً. إن لم توجد حقيقة واضحة فأعد facts فارغة.
-حقل note: أعد صياغة الحقيقة بجملة عامية فصحى خفيفة موجزة ودقيقة ومحايدة بصيغة الغائب (أمثلة: «تناول العميل وجبة فول في الإفطار»، «يشكو من صداع منذ الصباح»، «نام حوالي خمس ساعات ليلة أمس»)، بحد أقصى 140 حرفاً. ممنوع نقل كلام العميل حرفياً أو بالعامية أو بضمير المتكلم، وممنوع إضافة معلومة غير مذكورة.
+حقل note: أعد صياغة الحقيقة بجملة عامية فصحى خفيفة موجزة ودقيقة ومحايدة بصيغة الغائب (بحد أقصى 140 حرفاً). ممنوع نقل كلام العميل حرفياً أو بضمير المتكلم، وممنوع إضافة معلومة غير مذكورة.
 حقل evidence: اقتباس حرفي قصير من رسالة العميل يُستخدم للتحقق فقط ولا يُعرض.
-importance: "high" للأعراض والهبوط والدوخة والأدوية والمكملات والقراءات غير الطبيعية، "medium" للأكل والشرب والنشاط والنوم والماء. لا تُدرج ما أهميته منخفضة.
+importance: "high" للأعراض والهبوط والدوخة والأدوية والمكملات والقراءات غير الطبيعية، "medium" للأكل والشرب والشبع والنشاط والنوم والماء. لا تُدرج ما أهميته منخفضة.
 أعد JSON صالحاً فقط: {"facts":[{"type":"","evidence":"","confidence":0.0,"importance":"medium","data":{}}]}
-الأنواع وحقول data: record_glucose{value,timing} | record_bp{systolic,diastolic} | record_weight{value} | record_waist{value} | record_neck{value} | record_hip{value} | record_symptom{note,category} | record_drop{note} | record_meal_note{note,category:"أكل|شرب"} | record_workout{note,minutes} | record_note{note,category} | set_meal_time{slot:1-3,time:"HH:MM"}.
+الأنواع وحقول data: record_glucose{value,timing} | record_bp{systolic,diastolic} | record_weight{value} | record_waist{value} | record_neck{value} | record_hip{value} | record_symptom{note,category} | record_drop{note} | record_meal_note{note,category:"أكل|شرب"} | record_workout{note,minutes} | record_satiety{level,lasted_minutes,note} | record_note{note,category} | set_meal_time{slot:1-3,time:"HH:MM"}.
 آخر كلام بينكما (للفهم فقط):
 ${talk || '(لا يوجد)'}
 سياق العميل: ${ctxBlock(ctx)}
@@ -224,7 +236,10 @@ async function processRetries(ctx) {
     const ex = await askSenpai(buildExtractPrompt(it.text, ctx, []), 700, 0.1);
     if (!ex) { keep.push(it); continue; }
     const acts = sanitizeActions(it.text, ex.facts).filter((a) => !MEAS_TYPES.includes(a.type));
-    if (acts.length) { await queuePending({ id: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), ts: it.ts, text: it.text, reply: '', question: '', actions: acts }); did = true; }
+    if (acts.length) {
+      await queuePending({ id: 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), ts: it.ts, text: it.text, reply: '', question: '', actions: acts });
+      did = true;
+    }
   }
   await senpaiWriteJSON('senpai-ctx', '/__retry', keep.concat(l.slice(3)));
   if (did) await notifyClients({ type: 'SENPAI_PENDING_READY' });
@@ -238,7 +253,10 @@ function sanitizeActions(text, actions) {
     if (Number(a.confidence) < 0.72) return false;
     const q = norm(a.source_quote || a.evidence);
     if (!(q.length >= 2 && nt.includes(q))) return false;
-    if (NOTE_TYPES.includes(a.type)) { const nn = norm(a.data.note); if (nn.length < 6 || nt.includes(nn) || nn.includes(nt)) return false; }   // ملاحظة منسوخة من كلام العميل = مرفوضة
+    if (NOTE_TYPES.includes(a.type)) {
+      const nn = norm(a.data.note);
+      if (nn.length < 6 || nt.includes(nn) || nn.includes(nt)) return false;
+    }
     return true;
   }).map((a) => ({ ...a, importance: ['high', 'medium', 'low'].includes(a.importance) ? a.importance : 'medium' }))
     .filter((a) => a.importance !== 'low')
@@ -256,6 +274,7 @@ const ACTION_LABELS = {
   record_drop: () => 'حدث هبوط/دوخة',
   record_meal_note: () => 'الأكل/الشرب',
   record_workout: () => 'التمرين',
+  record_satiety: (d) => `درجة الشبع ${d.level || ''}`,
   record_note: () => 'ملاحظتك',
   set_meal_time: (d) => `ميعاد الوجبة ${d.slot} ← ${d.time}`
 };
@@ -266,7 +285,7 @@ async function showSenpai(body, opts) {
   if (SW_LIMIT === 'redirect') { body = SW_REDIRECT_TEXT; opts = {}; }
   else if (SW_LIMIT === 'silent') return;
   else {
-    try { const mm = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (mm && mm.silent) return; } catch (e) {}   // صمت حتى يفتح العميل التطبيق
+    try { const mm = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (mm && mm.silent) return; } catch (e) {}
   }
   const actions = SENPAI_ACTIONS.map((a) => ({ ...a }));
   if (opts.placeholder) actions[0].placeholder = opts.placeholder;
@@ -384,7 +403,7 @@ async function handleBackgroundMessage(text) {
   } catch (e) {}
   SW_LIMIT = lim;
   try {
-    await handleBackgroundMessageCore(text);   // التقاط الملاحظات يعمل في كل الحالات حتى في الصمت
+    await handleBackgroundMessageCore(text);
   } finally {
     if (lim === 'redirect') {
       try { const m2 = await senpaiReadJSON('senpai-ctx', '/__meta', {}); m2.silent = true; m2.silentTs = Date.now(); delete m2.returnAt; await senpaiWriteJSON('senpai-ctx', '/__meta', m2); } catch (e) {}
@@ -396,11 +415,10 @@ async function handleBackgroundMessage(text) {
 async function handleBackgroundMessageCore(text) {
   const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', {});
   const itemBase = { id: 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), ts: Date.now(), text };
-  const convo = await senpaiReadJSON('senpai-ctx', '/__convo', []);   // السياق قبل رسالة العميل الحالية
+  const convo = await senpaiReadJSON('senpai-ctx', '/__convo', []);
   try { await pushConvo('user', text); } catch (e) {}
-  try { const m0 = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (m0 && m0.awaiting) { delete m0.awaiting; await senpaiWriteJSON('senpai-ctx', '/__meta', m0); } } catch (e) {}   // العميل ردّ: لا نكش
+  try { const m0 = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (m0 && m0.awaiting) { delete m0.awaiting; await senpaiWriteJSON('senpai-ctx', '/__meta', m0); } } catch (e) {}
 
-  // ---- ردّ على سؤال تأكيد قياس سابق (حوار التحقق داخل الإشعار نفسه) ----
   const conf = await senpaiReadJSON('senpai-ctx', '/__confirm', null);
   if (conf && Date.now() - (conf.ts || 0) < CONFIRM_TTL) {
     const n = norm(text);
@@ -418,33 +436,30 @@ async function handleBackgroundMessageCore(text) {
       await showSenpai('تمام يا بطل، مش هسجّل أي تغيير والقراءة القديمة زي ما هي 👍 لما تقيس فعلاً ابعتلي الرقم.');
       return;
     }
-    await senpaiWriteJSON('senpai-ctx', '/__confirm', null); // كلام جديد: نتجاوز التأكيد المعلّق
+    await senpaiWriteJSON('senpai-ctx', '/__confirm', null);
   }
 
-  // أمر فتح صريح (مشروب/نشاط/وجبة): زر يفتح الكارت مباشرة بدل رد عام
   const sOpen = snDetectIntent(text);
   if (sOpen) { await showSenpai('تمام يا بطل 👌 دوس «افتح الآن» وأنا أفتحلك ' + SN_LABEL[sOpen] + '.', { open: sOpen }); return; }
 
-  // التقاط مباشر بلا ذكاء اصطناعي: أمر «سجل ملاحظة …» أو جملة هبوط/دوخة تُضاف لسجل المريض
   const bgCap = snCapture(text);
   const bgAct = bgCap ? (bgCap.kind === 'note'
     ? { type: 'record_note', importance: 'medium', confidence: 1, data: { note: bgCap.content, category: 'ملاحظة العميل' }, source_quote: text }
     : { type: 'record_drop', importance: 'high', confidence: 1, data: { note: 'أبلغ العميل عن شعور بهبوط أو دوخة عبر رد الإشعار' }, source_quote: text }) : null;
   if (bgAct) { await queuePending({ ...itemBase, reply: '', question: '', actions: [bgAct] }); await notifyClients({ type: 'SENPAI_PENDING_READY' }); }
 
-  // بدون موافقة على الذكاء الاصطناعي: لا نسجّل كلام العميل حرفياً (التسجيل يتطلب صياغة دقيقة بالذكاء الاصطناعي)
   if (!ctx.consent) {
     await showSenpai('وصلتني يا بطل ✅ فعّل المساعد الذكي من داخل التطبيق عشان أفهم كلامك وأسجّل المعلومات المهمة بصياغة دقيقة.');
     return;
   }
   try { await processRetries(ctx); } catch (e) {}
 
-  const engaged = !SW_LIMIT && convo.filter((x) => x.role === 'user' && Date.now() - (x.ts || 0) < 20 * 60 * 1000).length >= 2;   // الرسالة الحالية هي الثالثة خلال 20 دقيقة
+  const engaged = !SW_LIMIT && convo.filter((x) => x.role === 'user' && Date.now() - (x.ts || 0) < 20 * 60 * 1000).length >= 2;
   const [result, ex] = await Promise.all([
     askSenpai(buildReplyPrompt(text, ctx, convo, engaged), 500),
     askSenpai(buildExtractPrompt(text, ctx, convo), 700, 0.1)
   ]);
-  if (!ex) { try { await addRetry(text); } catch (e) {} }   // فشل الاستخراج: نعيد المحاولة لاحقاً بدل تسجيل الكلام حرفياً
+  if (!ex) { try { await addRetry(text); } catch (e) {} }
   if (!result) {
     await showSenpai('وصلتني يا بطل 📝 وأرد عليك أول ما النت يرجع.');
     return;
@@ -463,7 +478,6 @@ async function handleBackgroundMessageCore(text) {
     await notifyClients({ type: 'SENPAI_PENDING_READY' });
   }
 
-  // ---- قياسات جسدية: حوار تحقق قصير داخل الإشعار قبل الحفظ ----
   let confirmLine = '';
   if (meas.length) {
     const valid = [];
@@ -499,11 +513,8 @@ self.addEventListener('notificationclick', (event) => {
 
   if (event.action === 'reply-senpai') {
     const text = String(event.reply || '').trim();
-    if (text) {
-      event.waitUntil(handleBackgroundMessage(text));
-    } else {
-      event.waitUntil(openApp('?senpai_voice=1', { type: 'SENPAI_START_VOICE' }));
-    }
+    if (text) event.waitUntil(handleBackgroundMessage(text));
+    else event.waitUntil(openApp('?senpai_voice=1', { type: 'SENPAI_START_VOICE' }));
     return;
   }
   if (event.action === 'voice-now') {
@@ -518,7 +529,6 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 /* ---------- نبضة سينباي التلقائية ---------- */
-/* محرك رسائل سينباي: يختار رسالة حسب حالة المريض (نسخة واحدة تُستخدم في الصفحة والـ Service Worker) */
 function senpaiPickMsg(ctx, meta, now, opts) {
   ctx = ctx || {}; meta = meta || {}; now = now || new Date(); opts = opts || {};
   const h = now.getHours();
@@ -531,7 +541,6 @@ function senpaiPickMsg(ctx, meta, now, opts) {
   else if (ctx.todayMeals > 0 && ctx.lastMealTs && now.getTime() - ctx.lastMealTs < 3 * 36e5) cat = 'meal_follow';
   else if (ctx.streak >= 3) cat = 'committed';
   else if (!ctx.todayLogs && h >= 12) cat = 'gentle';
-  // l:1 = رسالة استماع فقط | h:[من،إلى) = تناسب وقتاً من اليوم | لا تذكر الوزن أو أي رقم صحي في أي رسالة
   const B = {
     companion: [
       { id: 'c1', l: 1, t: 'إيه أخبارك النهارده؟ 💬 احكيلي حاسس بإيه، وأنا أساعدك تتابع يومك خطوة بخطوة 🤝' },
@@ -600,21 +609,10 @@ function senpaiPickMsg(ctx, meta, now, opts) {
   let pool = B[cat].filter((x) => hist.indexOf(x.id) < 0 && inTime(x));
   if (!pool.length) pool = B[cat].filter(inTime);
   if (!pool.length) pool = B[cat];
-  if (n % 4 === 3 && cat !== 'reading') { const L = pool.filter((x) => x.l); if (L.length) pool = L; }   // كل رابع رسالة: استماع فقط
+  if (n % 4 === 3 && cat !== 'reading') { const L = pool.filter((x) => x.l); if (L.length) pool = L; }
   const pick = pool[Math.floor(Math.random() * pool.length)];
   return { id: pick.id, cat: cat, text: pick.t.replace('{n}', String(ctx.streak || '')), ph: PH[n % PH.length] };
 }
-
-const FALLBACK_PULSES = [
-  'يا بطل، اختفيت عليا! 😄 عملت إيه آخر ساعة؟ احكيلي أكلك أو شربك وأنا أسجّله 🎤',
-  'مين ده اللي واعد نفسه يشرب مية النهاردة؟ 💧 شربت كام كوباية لحد دلوقتي؟',
-  'حاسس بإيه دلوقتي؟ طاقة ولا دوخة ولا جوع؟ قولّي وأنا أسجّلها لك 😉',
-  'قِست السكر أو الضغط النهاردة؟ ردّ بالرقم وأنا أسجّله 🩸',
-  'اتحركت شوية النهاردة ولا لسه قاعد؟ 😏 قولّي عملت إيه وأضيفه لسجلك 💪',
-  'أخدت أدويتك ومكملاتك في ميعادها؟ طمّني 💊',
-  'نمت كويس إمبارح؟ حكيلي عن نومك وأنا أسجّله 😴',
-  'أكلت إيه آخر وجبة؟ ابعتلي وأنا أحسبها معاك 🍽️'
-];
 
 /* ---------- أسئلة اليوم التثقيفية (تتجدد كل 24 ساعة الساعة 9 مساءً) ---------- */
 function eduPeriod() { const x = new Date(Date.now() - 21 * 36e5); return x.getFullYear() + '-' + (x.getMonth() + 1) + '-' + x.getDate(); }
@@ -644,16 +642,14 @@ async function eduNotify() {
 }
 
 async function runPulse(mode) {
-  // mode 'open': المستخدم فتح التطبيق الآن → بدون ساعات هدوء (فاصل 20 دقيقة فقط)
-  // mode 'periodic': مزامنة الخلفية → ساعات هدوء + فاصل 90 دقيقة
   const periodic = mode === 'periodic';
-  try { const m0 = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (m0 && m0.silent) return; } catch (e) {}   // صمت حتى يفتح العميل التطبيق
+  try { const m0 = await senpaiReadJSON('senpai-ctx', '/__meta', {}); if (m0 && m0.silent) return; } catch (e) {}
   const h = new Date().getHours();
   if (periodic && (h >= QUIET_FROM || h < QUIET_TO)) return;
   if (periodic) { try { if (await eduNotify()) return; } catch (e) {} }
   const meta = await senpaiReadJSON('senpai-ctx', '/__meta', {});
   const gap = periodic ? PULSE_GAP_MS : 20 * 60 * 1000;
-  const dueReturn = !!(meta.returnAt && Date.now() >= meta.returnAt);   // وعد «شوية وراجعلك»
+  const dueReturn = !!(meta.returnAt && Date.now() >= meta.returnAt);
   if (!dueReturn && Date.now() - (meta.lastPulse || 0) < gap) return;
 
   const ctx = await senpaiReadJSON('senpai-ctx', '/__ctx', {});
@@ -662,7 +658,7 @@ async function runPulse(mode) {
   if (ctx.consent && PULSE_USE_AI) {
     const r = await askSenpai(`${dueReturn ? 'أنت وعدت العميل منذ قليل بأنك سترجع له، فابدأ برجوع لطيف بصياغة جديدة (مثل «رجعتلك زي ما وعدتك») ثم اسأل عن أهم معلومة ناقصة في يومه بسؤال واحد، وركّز على جمع المعلومات.\n' : ''}أنت سينباي، مدرب تغذية خفيف الدم بتكلم بعامية فصحى خفيفة وبسيطة، وبتبعت للعميل رسالة إشعار كل ساعة تقريباً عشان تناغشه وتفتح معاه كلام ودّي مش تحقيق.
 اكتب جملة أو جملتين بالكتير: ناغشه بلُطف (دعابة خفيفة غير جارحة) ثم اختم بسؤال واحد قصير يخليه يرد ويحكي.
-اختار السؤال من أهم ما ينقص يومه حسب السياق: loggedTodayTypes وmealsLoggedToday وglucoseLoggedToday وbpLoggedToday وmealSchedule والوقت الحالي (وجبات، مية، سكر/ضغط، أعراض أو دوخة، أدوية ومكملات، نشاط وحركة، نوم، مزاج وطاقة).
+اختار السؤال من أهم ما ينقص يومه حسب السياق: loggedTodayTypes وmealsLoggedToday وglucoseLoggedToday وbpLoggedToday وmealSchedule والوقت الحالي (وجبات، شبع، مية، سكر/ضغط، أعراض أو دوخة، أدوية ومكملات، نشاط وحركة، نوم، مزاج وطاقة).
 لا تكرر صياغة ولا سؤالاً ظهر في آخر الرسائل، ولا تذكر أرقاماً صحية غير موجودة في السياق، ولا تشخّص ولا تعد بنتائج.
 آخر كلام بينكما:
 ${convoBlock(convo) || '(لا يوجد)'}
@@ -676,7 +672,7 @@ ${convoBlock(convo) || '(لا يوجد)'}
   const hist = (Array.isArray(meta.msgHist) ? meta.msgHist : []).concat([pk.id]).slice(-8);
   const metaOut = { ...meta, lastPulse: Date.now(), msgHist: hist, msgN: (Number(meta.msgN) || 0) + 1, awaiting: { ts: Date.now(), text: body } };
   delete metaOut.returnAt;
-  delete metaOut.after;   // الوعد اتنفّذ: الحوار يبدأ من جديد
+  delete metaOut.after;
   await senpaiWriteJSON('senpai-ctx', '/__meta', metaOut);
   if (ctx.consent) { try { await processRetries(ctx); } catch (e) {} }
 }
